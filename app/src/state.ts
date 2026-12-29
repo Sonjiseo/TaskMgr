@@ -3,11 +3,11 @@ import { create } from 'zustand';
 import { call } from './lib/api';
 import { addDays, addMonths, dayOf, daysFrom, isWeekend, minutesOf, monthStart, nowWall, today, wall, weekStart, diffDays, type Day, type Wall } from './lib/dates';
 import { everyDay } from './lib/repeat';
-import type { Category, Command, Data, EventInput, Occurrence, Scope, Settings } from './lib/types';
+import type { Category, Command, Data, EventInput, Occurrence, Scope, Settings, Template } from './lib/types';
 import { morph, setMotion, transition } from './motion';
 
 export type View = 'month' | 'week' | 'day' | 'list';
-export type Tab = 'env' | 'cat' | 'bin' | 'backup';
+export type Tab = 'env' | 'cat' | 'tpl' | 'bin' | 'backup';
 export interface Rect { left: number; top: number; right: number; bottom: number }
 
 /** 시간표 위에 떠 있는 미리보기. 끌고 있거나, 새 일정의 제목을 입력하는 동안 보인다. */
@@ -37,6 +37,7 @@ interface State extends Data {
   tab: Tab | null;
   /** 설정에서 고른 카테고리 */
   picked: string;
+  pickedTemplate: string | null;
   snack: Snack | null;
   ghost: Ghost | null;
   fly: Fly | null;
@@ -49,8 +50,8 @@ const media = matchMedia('(prefers-color-scheme:dark)');
 export const useApp = create<State>(() => ({
   ready: false, broken: null, dark: media.matches, view: innerWidth < 640 ? 'day' : 'week', cur: today(), now: nowWall(),
   settings: { theme: 'auto', accent: '#d92d20', shape: 'soft', motion: true, density: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18 },
-  categories: [], counts: {}, events: [], trash: [],
-  pop: null, editing: null, asking: null, tab: null, picked: 'base', snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
+  categories: [], counts: {}, events: [], trash: [], templates: [],
+  pop: null, editing: null, asking: null, tab: null, picked: 'base', pickedTemplate: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
 }));
 const get = useApp.getState;
 const set = useApp.setState;
@@ -186,6 +187,14 @@ export const setCategory = (c: Category) => {
   });
 };
 
+export const setTemplate = (t: Template) => {
+  set((s) => ({ templates: s.templates.map((o) => (o.id === t.id ? t : o)) }));
+  queue = queue.then(() => call({ cmd: 'set_template', template: t })).catch((e) => {
+    fail(e);
+    return refresh();
+  });
+};
+
 // ---------- 일정 ----------
 
 export const blank = (day: Day, startMin: number, endMin: number, allDay = false): EventInput => ({
@@ -202,6 +211,8 @@ export const createEvent = (input: EventInput) =>
 function ask(event: Occurrence, verb: string, scopes: Scope[], done: (s: Scope) => void) {
   if (!event.rrule) return done('all');
   if (scopes.length === 1) return done(scopes[0]);
+  // 작은 창에서는 알림줄이 고를 것을 가린다. 되돌리기는 Ctrl+Z로도 할 수 있다
+  hush();
   set({ asking: { key: nextKey(), event, verb, scopes, done } });
 }
 
@@ -246,11 +257,13 @@ export function openNew(day: Day, start: number, end: number, allDay: boolean, r
   const at = rect ?? document.querySelector('.ghost')?.getBoundingClientRect() ?? center();
   set({ pop: { kind: 'new', key: nextKey(), day, start, end, allDay, rect: at } });
 }
+/** 지금부터 가장 가까운 30분 단위 시각 */
+export const slot = () => Math.min(22 * 60, Math.ceil(minutesOf(get().now) / 30) * 30);
 export function newEvent() {
   const { view, cur, settings, now } = get();
   const t = dayOf(now);
   const day = view === 'month' || visibleDays(view, cur, settings).includes(t) ? t : cur;
-  const start = Math.min(22 * 60, Math.ceil(minutesOf(now) / 30) * 30);
+  const start = slot();
   openNew(day, start, start + 60, false, center());
 }
 export const closePop = () => set({ pop: null, ghost: null });

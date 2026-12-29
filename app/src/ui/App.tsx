@@ -182,7 +182,11 @@ export function App() {
     void start();
     const off = listen();
     document.addEventListener('keydown', keys);
-    return () => { off(); document.removeEventListener('keydown', keys); };
+    // 본문이 아닌 곳에 파일을 떨어뜨리면 창이 그 파일로 바뀌는 것을 막는다
+    const stop = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
+    window.addEventListener('dragover', stop);
+    window.addEventListener('drop', stop);
+    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); off(); document.removeEventListener('keydown', keys); };
   }, []);
   if (broken) {
     return (

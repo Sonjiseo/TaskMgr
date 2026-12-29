@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    db, repeat, Category, Error, Event, EventInput, Occurrence, Result, Scope, Settings, TrashItem,
+    db, repeat, Category, Error, Event, EventInput, Occurrence, Result, Scope, Settings, Template, TrashItem,
     BASE_CATEGORY,
 };
 
@@ -400,7 +400,45 @@ impl Store {
         }
         self.change(None, |tx| {
             tx.execute("UPDATE events SET category_id = ?2 WHERE category_id = ?1", [id, BASE_CATEGORY])?;
+            tx.execute("UPDATE templates SET category_id = ?2 WHERE category_id = ?1", [id, BASE_CATEGORY])?;
             tx.execute("DELETE FROM categories WHERE id = ?1", [id])?;
+            Ok(())
+        })
+    }
+
+    // ---------- 템플릿 ----------
+
+    pub fn templates(&self) -> Result<Vec<Template>> {
+        db::templates(&self.db)
+    }
+
+    pub fn add_template(&mut self, t: &Template) -> Result<String> {
+        t.check()?;
+        let id = new_id();
+        self.change(None, |tx| {
+            tx.execute(
+                "INSERT INTO templates SELECT ?1, ?2, ?3, ?4, ?5, ?6, coalesce(max(sort), 0) + 1 FROM templates",
+                params![id, t.name.trim(), t.title.trim(), t.category_id, t.minutes, t.body],
+            )?;
+            Ok(())
+        })?;
+        Ok(id)
+    }
+
+    pub fn set_template(&mut self, t: &Template) -> Result<()> {
+        t.check()?;
+        self.change(Some(format!("template:{}", t.id)), |tx| {
+            tx.execute(
+                "UPDATE templates SET name = ?2, title = ?3, category_id = ?4, minutes = ?5, body = ?6 WHERE id = ?1",
+                params![t.id, t.name.trim(), t.title.trim(), t.category_id, t.minutes, t.body],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_template(&mut self, id: &str) -> Result<()> {
+        self.change(None, |tx| {
+            tx.execute("DELETE FROM templates WHERE id = ?1", [id])?;
             Ok(())
         })
     }
@@ -421,7 +459,8 @@ impl Store {
     /// 앱을 켤 때와 그 뒤로 이따금 실행한다.
     pub fn housekeeping(&mut self) -> Result<()> {
         self.purge_expired()?;
-        self.backup_daily()
+        self.backup_daily()?;
+        self.sweep_images()
     }
 }
 

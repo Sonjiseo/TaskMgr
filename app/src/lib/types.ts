@@ -5,6 +5,7 @@ export interface EventInput {
   category_id: string;
   title: string;
   location: string;
+  /** Tiptap JSON. 1단계에서 쓴 것은 일반 글자다. */
   body: string;
   all_day: boolean;
   start: Wall;
@@ -29,6 +30,15 @@ export interface TrashItem {
   days_left: number;
   event: Occurrence;
 }
+export interface Template {
+  id: string;
+  name: string;
+  /** `{날짜}`는 일정 날짜로 바뀐다 */
+  title: string;
+  category_id: string;
+  minutes: number;
+  body: string;
+}
 export interface Settings {
   theme: 'auto' | 'light' | 'dark';
   accent: string;
@@ -46,6 +56,7 @@ export interface Data {
   counts: Record<string, number>;
   events: Occurrence[];
   trash: TrashItem[];
+  templates: Template[];
 }
 export interface Backups {
   dir: string;
@@ -64,6 +75,8 @@ export type Command =
   | { cmd: 'set_category'; category: Category }
   | { cmd: 'move_category'; id: string; by: number }
   | { cmd: 'delete_category'; id: string }
+  | { cmd: 'add_template' | 'set_template'; template: Template }
+  | { cmd: 'delete_template'; id: string }
   | { cmd: 'set_settings'; settings: Settings }
   | { cmd: 'undo' | 'backups' | 'backup_now' }
   | { cmd: 'restore_backup'; name: string };

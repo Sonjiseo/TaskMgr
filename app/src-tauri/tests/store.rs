@@ -3,7 +3,7 @@ use std::{fs, path::PathBuf};
 use chrono::{Datelike, NaiveDate, Weekday};
 use team_calendar::{
     api::{self, Command},
-    wall, Category, EventInput, Scope, Settings, Store, BASE_CATEGORY,
+    wall, Category, EventInput, Scope, Settings, Store, Template, BASE_CATEGORY,
 };
 
 struct Dir(PathBuf);
@@ -377,4 +377,135 @@ fn commands_round_trip_as_json() {
     assert_eq!(all["settings"]["density"], "normal");
     run(serde_json::json!({"cmd": "delete_event", "id": id, "date": "2027-01-11", "scope": "next"}));
     assert_eq!(run(serde_json::json!({"cmd": "undo"})), true);
+}
+
+fn png(n: u8) -> Vec<u8> {
+    [b"\x89PNG\r\n\x1a\n".as_slice(), &[n; 40]].concat()
+}
+fn with_image(title: &str, hash: &str) -> EventInput {
+    let body = format!(r#"{{"type":"doc","content":[{{"type":"image","attrs":{{"src":"asset://{hash}"}}}}]}}"#);
+    EventInput { body, ..ev(title, "2027-01-04T10:00", "2027-01-04T11:00") }
+}
+/// 오래전에 마지막으로 쓴 이미지처럼 만든다
+fn age(path: PathBuf) {
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86400);
+    fs::File::options().write(true).open(path).unwrap().set_modified(old).unwrap();
+}
+
+#[test]
+fn images_are_checked_and_deduplicated() {
+    let dir = Dir::new("images");
+    let s = dir.open();
+    let hash = s.save_image(&png(1)).unwrap();
+    assert_eq!(s.save_image(&png(1)).unwrap(), hash);
+    let load = |h: &str| team_calendar::images::load(&s.image_dir(), h);
+    assert_eq!(load(&hash).unwrap(), (png(1), "image/png"));
+    assert!(s.save_image(b"<svg onload=alert(1)>").is_err());
+    assert!(s.save_image(&[png(1), vec![0; 10 << 20]].concat()).is_err());
+    for bad in ["../calendar.db", "..\\calendar.db", "", &hash[1..]] {
+        assert!(load(bad).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn unused_images_are_swept_after_30_days() {
+    let dir = Dir::new("sweep");
+    let mut s = dir.open();
+    let [used, trashed, template, unused, fresh] = [1, 2, 3, 4, 5].map(|n| s.save_image(&png(n)).unwrap());
+    s.create_event(with_image("사용 중", &used)).unwrap();
+    let id = s.create_event(with_image("휴지통", &trashed)).unwrap();
+    s.delete_event(&id, d("2027-01-04"), Scope::All).unwrap();
+    let t = Template { body: with_image("", &template).body, ..s.templates().unwrap()[0].clone() };
+    s.set_template(&t).unwrap();
+    for h in [&used, &trashed, &template, &unused] {
+        age(s.image_dir().join(h));
+    }
+    s.housekeeping().unwrap();
+    let left = |h: &String| s.image_dir().join(h).exists();
+    assert_eq!([&used, &trashed, &template, &unused, &fresh].map(left), [true, true, true, false, true]);
+}
+
+#[test]
+fn backups_carry_their_images() {
+    let dir = Dir::new("backup-images");
+    let mut s = dir.open();
+    let hash = s.save_image(&png(1)).unwrap();
+    let id = s.create_event(with_image("그림", &hash)).unwrap();
+    let first = s.backup_now().unwrap();
+    let t = s.delete_event(&id, d("2027-01-04"), Scope::All).unwrap();
+    s.purge(&[t]).unwrap();
+    fs::remove_dir_all(s.image_dir()).unwrap();
+    s.restore_backup(&first).unwrap();
+    assert!(s.image_dir().join(&hash).exists());
+
+    // 그 이미지를 쓰는 백업이 모두 밀려나면 백업 폴더에서도 지운다
+    let folder = s.backups().unwrap().dir;
+    let t = s.delete_event(&id, d("2027-01-04"), Scope::All).unwrap();
+    s.purge(&[t]).unwrap();
+    fs::remove_file(folder.join(&first)).unwrap();
+    s.backup_now().unwrap();
+    assert!(!folder.join("images").join(&hash).exists());
+}
+
+#[test]
+fn unreadable_backup_stops_image_cleanup() {
+    let dir = Dir::new("backup-broken");
+    let s = dir.open();
+    s.backup_now().unwrap();
+    let folder = s.backups().unwrap().dir;
+    fs::create_dir_all(folder.join("images")).unwrap();
+    let kept = folder.join("images").join("a".repeat(64));
+    fs::write(&kept, png(1)).unwrap();
+    fs::write(folder.join("calendar-2020-01-01.db"), "broken file, not a database").unwrap();
+    s.backup_now().unwrap();
+    assert!(kept.exists());
+}
+
+#[test]
+fn templates() {
+    let dir = Dir::new("templates");
+    let mut s = dir.open();
+    let names = |s: &Store| s.templates().unwrap().into_iter().map(|t| t.name).collect::<Vec<_>>();
+    assert_eq!(names(&s), ["회의록", "주간보고", "업무 요청"]);
+    for t in s.templates().unwrap() {
+        serde_json::from_str::<serde_json::Value>(&t.body).unwrap();
+    }
+    let mut t = Template { name: "점검".into(), ..s.templates().unwrap()[0].clone() };
+    t.id = s.add_template(&t).unwrap();
+    assert_eq!(names(&s).last().unwrap(), "점검");
+    for name in ["점검표", "점검 결과"] {
+        s.set_template(&Template { name: name.into(), ..t.clone() }).unwrap();
+    }
+    assert!(s.undo().unwrap(), "이어서 고친 것은 한 번에 되돌린다");
+    assert_eq!(names(&s).last().unwrap(), "점검");
+    assert!(s.set_template(&Template { name: " ".into(), ..t.clone() }).is_err());
+    assert!(s.set_template(&Template { minutes: 0, ..t.clone() }).is_err());
+    s.delete_category("meet").unwrap();
+    assert_eq!(s.templates().unwrap()[0].category_id, BASE_CATEGORY);
+    s.delete_template(&t.id).unwrap();
+    assert_eq!(names(&s).len(), 3);
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!((names(&s).len(), s.templates().unwrap()[0].category_id.as_str()), (4, "meet"));
+}
+
+/// 1단계에서 만든 데이터와 백업을 그대로 쓸 수 있는지
+#[test]
+fn first_version_data_is_upgraded() {
+    let dir = Dir::new("upgrade");
+    let mut s = dir.open();
+    s.create_event(EventInput { body: "첫 줄\n둘째 줄".into(), ..ev("예전 일정", "2027-01-04T10:00", "2027-01-04T11:00") }).unwrap();
+    s.delete_category("due").unwrap();
+    drop(s);
+    let old = |path: PathBuf| {
+        rusqlite::Connection::open(path).unwrap().execute_batch("DROP TABLE templates; PRAGMA user_version = 1;").unwrap();
+    };
+    old(dir.0.join("calendar.db"));
+    let mut s = dir.open();
+    assert_eq!(s.occurrences(d("2027-01-04"), d("2027-01-05")).unwrap()[0].input.body, "첫 줄\n둘째 줄");
+    assert_eq!(s.templates().unwrap()[1].category_id, BASE_CATEGORY);
+    let name = s.backup_now().unwrap();
+    old(s.backups().unwrap().dir.join(&name));
+    s.restore_backup(&name).unwrap();
+    assert_eq!(s.templates().unwrap().len(), 3);
 }

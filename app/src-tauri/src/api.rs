@@ -6,7 +6,7 @@ use chrono::NaiveDate;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{Category, EventInput, Result, Scope, Settings, Store};
+use crate::{Category, EventInput, Result, Scope, Settings, Store, Template};
 
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -22,6 +22,9 @@ pub enum Command {
     SetCategory { category: Category },
     MoveCategory { id: String, by: isize },
     DeleteCategory { id: String },
+    AddTemplate { template: Template },
+    SetTemplate { template: Template },
+    DeleteTemplate { id: String },
     SetSettings { settings: Settings },
     Undo,
     Backups,
@@ -39,6 +42,7 @@ pub fn run(store: &mut Store, command: Command) -> Result<Value> {
             "counts": store.counts()?,
             "events": store.occurrences(from, to)?,
             "trash": store.trash()?,
+            "templates": store.templates()?,
         }),
         CreateEvent { event } => json!(store.create_event(event)?),
         UpdateEvent { id, date, scope, event } => json!(store.update_event(&id, date, scope, event)?),
@@ -49,6 +53,9 @@ pub fn run(store: &mut Store, command: Command) -> Result<Value> {
         SetCategory { category } => json!(store.set_category(&category)?),
         MoveCategory { id, by } => json!(store.move_category(&id, by)?),
         DeleteCategory { id } => json!(store.delete_category(&id)?),
+        AddTemplate { template } => json!(store.add_template(&template)?),
+        SetTemplate { template } => json!(store.set_template(&template)?),
+        DeleteTemplate { id } => json!(store.delete_template(&id)?),
         SetSettings { settings } => json!(store.set_settings(&settings)?),
         Undo => json!(store.undo()?),
         Backups => json!(store.backups()?),

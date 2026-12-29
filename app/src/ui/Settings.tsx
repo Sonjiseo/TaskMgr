@@ -9,6 +9,7 @@ import { animate, moving } from '../motion';
 import { categoryOf, change, HOUR, purge, refresh, saveSettings, say, setCategory, useApp, type Tab } from '../state';
 import { Colors, Icon, Modal, Seg, Sure, useLast, useThumb } from './parts';
 import { whenText } from './Popover';
+import { Templates } from './Templates';
 
 const css = (v: Record<string, string | number>) => v as React.CSSProperties;
 
@@ -212,12 +213,12 @@ function Backup() {
   );
 }
 
-const PANES = { env: Env, cat: Categories, bin: Trash, backup: Backup };
+const PANES = { env: Env, cat: Categories, tpl: Templates, bin: Trash, backup: Backup };
 
 export function Settings() {
   const tab = useApp((a) => a.tab);
   const last = useLast(tab) ?? 'env';
-  const cats = useApp((a) => a.categories.length), bin = useApp((a) => a.trash.length);
+  const cats = useApp((a) => a.categories.length), tpl = useApp((a) => a.templates.length), bin = useApp((a) => a.trash.length);
   const nav = useThumb('[aria-current=page]');
   const pane = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -239,6 +240,7 @@ export function Settings() {
           {item('env', '환경설정')}
           <h3>사용자 설정</h3>
           {item('cat', '카테고리', cats)}
+          {item('tpl', '템플릿', tpl)}
           {item('bin', '삭제된 일정', bin)}
           {item('backup', '백업')}
         </nav>

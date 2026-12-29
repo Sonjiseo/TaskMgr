@@ -24,12 +24,21 @@ const wait = async (url) => {
   throw new Error(`${url} 응답 없음`);
 };
 await wait('http://localhost:1420');
+// 처음 한 번은 Vite가 라이브러리를 묶느라 화면을 다시 읽으므로 미리 열어 둔다
+{
+  const page = await browser.newPage();
+  await page.goto('http://localhost:1420');
+  await page.waitForSelector('.app,.broken', { timeout: 30000 });
+  await page.waitForLoadState('networkidle');
+  await page.close();
+}
 
 let failed = 0, port = 1500;
 const tests = [];
-const test = (name, run, view = { width: 1360, height: 860 }) => tests.push({ name, run, view });
+/** `expected`: 시험하려고 일부러 낸 오류라서 콘솔에 나와도 되는 것 */
+const test = (name, run, view = { width: 1360, height: 860 }, expected) => tests.push({ name, run, view, expected });
 
-async function one({ name, run, view }) {
+async function one({ name, run, view, expected }) {
   const p = ++port;
   const api = spawn('src-tauri/target/debug/examples/dev_server', [join(dir, String(p)), String(p)], { stdio: 'ignore' });
   const url = `http://127.0.0.1:${p}`;
@@ -47,12 +56,12 @@ async function one({ name, run, view }) {
     page = await context.newPage();
     page.setDefaultTimeout(4000);
     page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    page.on('console', (m) => m.type() === 'error' && !expected?.test(m.text()) && errors.push(m.text()));
     // 2027-01-06 수요일 10시로 고정하고 시간은 흐르게 둔다
     await page.clock.install({ time: new Date('2027-01-06T10:00:00+09:00') });
     await page.route('http://127.0.0.1:1421/**', async (r) => {
-      const res = await fetch(url, { method: 'POST', body: r.request().postData() });
-      await r.fulfill({ status: res.status, body: await res.text(), headers: { 'access-control-allow-origin': '*' } });
+      const q = r.request(), res = await fetch(url + new URL(q.url()).pathname, { method: q.method(), body: q.postDataBuffer() ?? undefined });
+      await r.fulfill({ status: res.status, body: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') ?? undefined, headers: { 'access-control-allow-origin': '*' } });
     });
     const add = (title, start, end, more = {}) =>
       call({ cmd: 'create_event', event: { category_id: 'meet', title, start: `2027-01-${start}`, end: `2027-01-${end}`, ...more } });
@@ -146,7 +155,7 @@ test('반복 일정: 하루만, 이후 모두, 전체', async ({ page, open, add
   await page.click('.pop >> text=편집');
   await page.fill('.sheet [aria-label="일정 제목"]', '바뀐 회의');
   await shot('editor');
-  await page.click('.sheet >> text=저장');
+  await page.click('.sheet .btn.k');
   await page.waitForTimeout(300);
   await shot('scope');
   await page.click('text=이 일정만');
@@ -176,7 +185,7 @@ test('편집 화면: 검사, 종일, 반복 종료일, 저장 전 확인', async
   await page.fill('#ed-end', '2027-01-07');
   await page.selectOption('#ed-rule', 'FREQ=WEEKLY');
   await page.fill('[aria-label^="반복 종료일"]', '2027-01-13');
-  await page.fill('#ed-body', '첫 줄\n둘째 줄');
+  await page.fill('.sheet .ed', '첫 줄');
   await page.keyboard.press('Escape');
   await page.click('text=계속 편집');
   await page.click('.sheet .btn.k');
@@ -328,6 +337,178 @@ test('좁은 창', async ({ page, open, add, shot }) => {
   await page.waitForTimeout(400);
   await shot('small-settings');
 }, { width: 480, height: 760 });
+
+/** 화면에서 그린 PNG를 클립보드에 넣고 Ctrl+V 한 것과 같은 이벤트를 보낸다. */
+const paste = (page, { png, ...data }) => page.evaluate(async ([png, data]) => {
+  const t = new DataTransfer();
+  for (const [k, v] of Object.entries(data)) t.setData(k, v);
+  if (png) {
+    const c = new OffscreenCanvas(480, 200), g = c.getContext('2d');
+    g.fillStyle = png; g.fillRect(0, 0, 480, 200); g.fillStyle = '#fff'; g.font = '40px sans-serif'; g.fillText('capture', 30, 110);
+    t.items.add(new File([await c.convertToBlob()], 'image.png', { type: 'image/png' }));
+  }
+  document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: t, bubbles: true, cancelable: true }));
+}, [png, data]);
+const compose = async (page) => {
+  await page.keyboard.press('n');
+  await page.click('.pop >> text=자세히');
+  await page.waitForTimeout(450);
+  await page.fill('.sheet [aria-label="일정 제목"]', '본문 시험');
+  await page.click('.sheet .ed');
+};
+const bodyOf = async (call) => JSON.parse((await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).events[0].body);
+const loaded = (page, sel) => page.waitForFunction((s) => { const i = document.querySelector(s); return i?.complete && i.naturalWidth === 480; }, sel);
+
+test('본문: 마크다운 입력, 캡처 붙여넣기, 크기 조절, 다시 열기', async ({ page, open, call, shot, until, center, drag }) => {
+  await open();
+  await compose(page);
+  for (const [text, end] of [['# 안건', 'Enter'], ['- 첫째', 'Enter'], ['둘째', 'Enter'], ['', 'Enter'], ['[ ] 확인하기', 'Enter'], ['', 'Enter'], ['**중요** 내용', 'Enter']]) {
+    await page.keyboard.type(text);
+    await page.keyboard.press(end);
+  }
+  await paste(page, { png: '#1f6fe0' });
+  await loaded(page, '.ed img');
+  await page.keyboard.type('그림 아래');
+  await page.hover('.ed img');
+  const h = await center('.ed [data-resize-handle=bottom-right]');
+  await drag(h, { x: h.x - 200, y: h.y - 83 });
+  await shot('rich');
+  await page.check('.ed li input');
+  await page.click('.sheet .btn.k');
+  await until(async () => {
+    const body = await bodyOf(call);
+    assert.deepEqual(body.content.map((n) => n.type), ['heading', 'bulletList', 'taskList', 'paragraph', 'image', 'paragraph']);
+    assert.match(body.content[4].attrs.src, /^asset:\/\/[0-9a-f]{64}$/);
+    assert.ok(body.content[4].attrs.width < 420, `너비 ${body.content[4].attrs.width}`);
+    assert.equal(body.content[2].content[0].attrs.checked, true);
+  });
+  await open();
+  await page.click('.ev[data-k]');
+  await loaded(page, '.pop img');
+  await shot('rich-pop');
+  await page.click('.pop >> text=편집');
+  await loaded(page, '.ed img');
+  await page.waitForTimeout(400);
+  // 고친 것이 없으면 묻지 않고 닫힌다
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+});
+
+test('본문: 여러 곳에서 복사한 내용 붙여넣기', async ({ page, open, until, shot }) => {
+  await open();
+  await compose(page);
+  const kinds = () => page.evaluate(() => [...document.querySelector('.ed').children].map((n) => n.className.includes?.('tableWrapper') ? 'TABLE' : n.tagName + (n.dataset.type ?? '')).join());
+  const clear = async () => { await page.click('.ed'); await page.keyboard.press('Control+a'); await page.keyboard.press('Delete'); };
+  await paste(page, { 'text/plain': '## 결정\n\n- [x] 승인\n- [ ] 공지\n\n| 이름 | 값 |\n| --- | --- |\n| 가 | 1 |' });
+  await until(async () => assert.match(await kinds(), /^H2,ULtaskList,TABLE/));
+  await shot('paste-md');
+  await clear();
+  // 엑셀: 표와 함께 그림도 들어 있지만 표로 넣는다
+  await paste(page, { png: '#2a8040', 'text/plain': '가\t나', 'text/html': '<table><tr><td>가</td><td>나</td></tr></table>' });
+  await until(async () => assert.match(await kinds(), /^TABLE/));
+  assert.equal(await page.locator('.ed img').count(), 0);
+  await clear();
+  // 웹 페이지: 주소만 있는 이미지는 빼고 알려 준다. 이미지 데이터가 있으면 저장한다
+  const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await paste(page, { 'text/html': `<p onclick="alert(1)">글</p><img src="https://example.com/a.png"><img src="data:image/png;base64,${dot}"><script>alert(1)</script>` });
+  await page.waitForSelector('text=이미지 1개는 주소만 있어');
+  await until(async () => assert.equal(await page.locator('.ed img[data-asset]').count(), 1));
+  await clear();
+  // 브라우저에서 '이미지 복사'
+  await paste(page, { png: '#d92d20', 'text/html': '<img src="https://example.com/a.png">' });
+  await loaded(page, '.ed img');
+  await clear();
+  await paste(page, { 'text/plain': '2027. 1. 5 일정' });
+  assert.equal(await page.innerHTML('.ed'), '<p>2027. 1. 5 일정</p>');
+  await clear();
+  await page.keyboard.type('2027. 1. 6 회의');
+  assert.equal(await page.innerHTML('.ed'), '<p>2027. 1. 6 회의</p>');
+});
+
+test('본문: 저장을 바로 눌러도 이미지가 빠지지 않고, 큰 이미지는 거절한다', async ({ page, open, call, until }) => {
+  await open();
+  await compose(page);
+  await page.evaluate(() => {
+    const t = new DataTransfer();
+    t.items.add(new File([new Uint8Array(11 << 20)], 'big.png', { type: 'image/png' }));
+    document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: t, bubbles: true, cancelable: true }));
+  });
+  await page.waitForSelector('text=10MB까지');
+  await paste(page, { png: '#7a4fd0' });
+  await page.evaluate(() => document.querySelector('.sheet form').requestSubmit());
+  await until(async () => assert.equal((await bodyOf(call)).content.some((n) => n.type === 'image'), true));
+}, undefined, /400/);
+
+test('예전 메모는 고치기 전까지 그대로 둔다', async ({ page, open, add, call, shot }) => {
+  await add('예전', '05T10:00', '05T11:00', { body: '첫 줄\n둘째 줄' });
+  await open();
+  const body = async () => (await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).events[0].body;
+  await page.click('.ev[data-k]');
+  assert.equal(await page.locator('.pop .rt p').count(), 2);
+  await shot('memo');
+  await page.click('.pop >> text=편집');
+  await page.waitForTimeout(450);
+  await page.fill('.sheet [aria-label="일정 제목"]', '제목만');
+  await page.click('.sheet .btn.k');
+  await page.waitForSelector('.ev:has-text("제목만")');
+  assert.equal(await body(), '첫 줄\n둘째 줄');
+});
+
+test('템플릿: 불러와 만들고, 덧붙이고, 저장한다', async ({ page, open, call, until, same, shot }) => {
+  await open();
+  await page.keyboard.press('n');
+  await page.selectOption('.pop [aria-label="템플릿"]', 'weekly');
+  assert.equal(await page.inputValue('.pop .big'), '주간보고 1/6');
+  await page.selectOption('.pop [aria-label="템플릿"]', 'minutes');
+  assert.equal(await page.inputValue('.pop .big'), '회의 1/6');
+  await shot('tpl-pop');
+  await page.click('.pop >> text=저장');
+  await same(['01-06T10:00~01-06T11:00 회의 1/6']);
+  await page.waitForTimeout(500);
+  await page.click('.ev[data-k]');
+  await page.click('.pop >> text=편집');
+  await page.waitForTimeout(450);
+  await shot('tpl-editor');
+  await page.selectOption('#ed-tpl', 'request');
+  await page.click('text=지금 내용을 템플릿으로 저장');
+  await page.waitForSelector('text=템플릿을 저장했습니다');
+  await page.click('.sheet .btn.k');
+  await until(async () => {
+    const d = await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' }), text = d.events[0].body;
+    assert.ok(text.includes('안건') && text.includes('완료 기준'));
+    assert.equal(d.events[0].category_id, 'meet');
+    assert.equal(d.templates.at(-1).body, text);
+  });
+});
+
+test('템플릿 관리: 추가, 고치기, 복제, 삭제, 일정 만들기', async ({ page, open, call, until, shot }) => {
+  await open();
+  const list = async () => (await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).templates;
+  await page.click('[aria-label="설정"]');
+  await page.click('.nav >> text=템플릿');
+  await page.waitForTimeout(450);
+  await shot('templates');
+  await page.click('text=템플릿 추가');
+  await page.waitForTimeout(300);
+  await page.keyboard.type('점검');
+  await page.fill('#tpl-title', '{날짜} 점검');
+  await page.selectOption('#tpl-min', '90');
+  await page.click('.dt .ed');
+  await page.keyboard.type('- 전원');
+  await until(async () => { const t = (await list()).at(-1); assert.deepEqual([t.name, t.title, t.minutes, t.body.includes('전원')], ['점검', '{날짜} 점검', 90, true]); });
+  await page.click('.act >> text=복제');
+  await until(async () => assert.equal((await list()).at(-1).name, '점검 사본'));
+  await page.click('.ls >> text=점검 사본');
+  await page.click('.act >> text=삭제');
+  await until(async () => assert.equal((await list()).length, 4));
+  await page.click('.ls >> text="점검"');
+  await page.click('text=이 템플릿으로 일정 만들기');
+  await page.waitForTimeout(500);
+  assert.equal(await page.inputValue('.sheet .big'), '1/6 점검');
+  assert.equal(await page.inputValue('[aria-label="종료 시각"]'), '11:30');
+  assert.match(await page.innerText('.sheet .ed'), /전원/);
+});
 
 const list = tests.filter((t) => !only || t.name.includes(only));
 await Promise.all([0, 1, 2, 3].map(async () => { while (list.length) await one(list.shift()); }));

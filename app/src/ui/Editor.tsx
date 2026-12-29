@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { addDays, dayOf, diffDays, isDay, minutesBetween, minutesOf, wall } from '../lib/dates';
 import { REPEATS } from '../lib/repeat';
 import type { EventInput } from '../lib/types';
-import { createEvent, updateEvent, useApp, type Editing } from '../state';
+import { fillTitle, parseBody, toMarkdown } from '../lib/rich';
+import { animate } from '../motion';
+import { change, createEvent, say, updateEvent, useApp, type Editing } from '../state';
 import { Icon, Modal, useLast } from './parts';
+import { RichEditor, useRich } from './Rich';
 
 const close = () => useApp.setState({ editing: null });
 
 function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: () => void; asking: boolean; keep: () => void }) {
-  const categories = useApp((s) => s.categories);
+  const categories = useApp((s) => s.categories), templates = useApp((s) => s.templates);
   const { input: from } = editing;
   const [title, setTitle] = useState(from.title);
   const [allDay, setAllDay] = useState(from.all_day);
@@ -20,7 +23,9 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
   const [until, setUntil] = useState(from.repeat_until ?? '');
   const [cat, setCat] = useState(from.category_id);
   const [place, setPlace] = useState(from.location);
-  const [body, setBody] = useState(from.body);
+  // 고치지 않은 본문은 예전 메모 그대로 둔다
+  const body = useRef(from.body);
+  const rich = useRich(from.body, (b) => { body.current = b; onDirty(); });
   const [error, setError] = useState('');
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => { if (!editing.id) first.current?.focus(); }, [editing]);
@@ -39,14 +44,42 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
     setStartDay(day);
     setStartTime(time);
   };
-  const submit = (e: React.FormEvent) => {
+  const apply = (id: string) => {
+    const t = templates.find((x) => x.id === id), { editor } = rich;
+    if (!t) return;
+    if (!title.trim() && isDay(startDay)) setTitle(fillTitle(t.title, startDay));
+    if (!editing.id) {
+      setCat(t.category_id);
+      if (!allDay && isDay(startDay) && startTime) {
+        const end = wall(startDay, minutesOf(`${startDay}T${startTime}`) + t.minutes);
+        setEndDay(dayOf(end));
+        setEndTime(end.slice(11));
+      }
+    }
+    const { content } = parseBody(t.body);
+    if (t.body && editor.isEmpty) editor.commands.setContent({ type: 'doc', content }, { emitUpdate: true });
+    else if (t.body) editor.commands.insertContentAt(editor.state.doc.content.size, content!);
+    animate(editor.view.dom, [{ opacity: 0.2, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 320 });
+  };
+  const keepAsTemplate = async () => {
+    await rich.settled();
+    const length = allDay ? 60 : minutesBetween(`${startDay}T${startTime}`, `${endDay}T${endTime}`);
+    const name = title.trim().slice(0, 30) || '새 템플릿';
+    const template = { id: '', name, title: title.trim(), category_id: cat, minutes: Math.max(5, Math.min(1440, length || 60)), body: body.current };
+    if (await change<string>({ cmd: 'add_template', template })) say(`‘${name}’ 템플릿을 저장했습니다`);
+  };
+  const copyMarkdown = () => navigator.clipboard.writeText(toMarkdown(rich.editor.getJSON())).then(() => say('마크다운으로 복사했습니다'), () => say('복사하지 못했습니다'));
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isDay(startDay) || !isDay(endDay) || (!allDay && (!startTime || !endTime))) return setError('날짜와 시간을 모두 입력하세요');
     const start = allDay ? wall(startDay) : `${startDay}T${startTime}`;
     const end = allDay ? wall(addDays(endDay, 1)) : `${endDay}T${endTime}`;
     if (end <= start) return setError('종료는 시작보다 늦어야 합니다');
     if (rule && until && (!isDay(until) || until < startDay)) return setError('반복 종료일은 시작일보다 빠를 수 없습니다');
-    const input: EventInput = { category_id: cat, title, location: place, body, all_day: allDay, start, end, rrule: rule || null, repeat_until: (rule && until) || null };
+    await rich.settled();
+    // 기다리는 사이에 닫았거나 이미 저장했으면 그만둔다
+    if (useApp.getState().editing !== editing) return;
+    const input: EventInput = { category_id: cat, title, location: place, body: body.current, all_day: allDay, start, end, rrule: rule || null, repeat_until: (rule && until) || null };
     close();
     if (!editing.id) return void createEvent(input);
     updateEvent({ ...from, id: editing.id, date: editing.date }, input, '일정을 저장했습니다');
@@ -91,11 +124,19 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
               {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </div>
+          <label htmlFor="ed-tpl">템플릿</label>
+          <div className="w">
+            <select id="ed-tpl" className="in" value="" onChange={(e) => apply(e.target.value)}>
+              <option value="">불러오기</option>
+              {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            <button type="button" className="btn o" onClick={keepAsTemplate}>지금 내용을 템플릿으로 저장</button>
+          </div>
           <label htmlFor="ed-place">장소</label>
           <input id="ed-place" className="in" value={place} placeholder="장소 또는 링크" autoComplete="off" onChange={(e) => setPlace(e.target.value)} />
         </div>
-        <label className="lab" htmlFor="ed-body">메모</label>
-        <textarea id="ed-body" className="in" value={body} placeholder="내용을 입력하세요" onChange={(e) => setBody(e.target.value)} />
+        <RichEditor rich={rich} />
+        <p className="sm" style={{ marginTop: 8 }}># 제목, - 목록, [ ] 체크, **굵게**처럼 입력하면 바로 서식이 됩니다. 링크는 Ctrl을 누르고 눌러 엽니다.</p>
       </div>
       <div className="ft">
         {asking ? (
@@ -105,7 +146,7 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
             <button type="button" className="btn k" autoFocus onClick={keep}>계속 편집</button>
           </>
         ) : (
-          <><button className="btn k">저장</button><button type="button" className="btn" data-close>취소</button></>
+          <><button className="btn k">저장</button><button type="button" className="btn" data-close>취소</button><span className="sp" /><button type="button" className="btn o" onClick={copyMarkdown}>마크다운 복사</button></>
         )}
       </div>
     </form>

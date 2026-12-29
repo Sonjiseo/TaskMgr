@@ -35,6 +35,7 @@ pub struct EventInput {
     pub title: String,
     #[serde(default)]
     pub location: String,
+    /// Tiptap 문서(JSON). 첫 버전에서 쓴 메모는 일반 글자 그대로 남아 있고 화면에서 문단으로 읽는다.
     #[serde(default)]
     pub body: String,
     #[serde(default)]
@@ -120,6 +121,31 @@ impl Category {
 fn check_color(c: &str) -> Result<()> {
     let ok = c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
     ok.then_some(()).ok_or_else(|| Error::invalid("색은 #rrggbb 형식이어야 합니다"))
+}
+
+/// 일정을 만들 때 불러오는 틀
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Template {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    /// `{날짜}`는 화면에서 일정 날짜로 바꾼다
+    pub title: String,
+    pub category_id: String,
+    pub minutes: u32,
+    pub body: String,
+}
+
+impl Template {
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.name.trim().is_empty() {
+            return Err(Error::invalid("템플릿 이름을 입력하세요"));
+        }
+        if !(5..=1440).contains(&self.minutes) {
+            return Err(Error::invalid("템플릿 길이는 5분부터 하루까지입니다"));
+        }
+        Ok(())
+    }
 }
 
 /// 휴지통에 보이는 항목

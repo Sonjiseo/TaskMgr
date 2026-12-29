@@ -1,6 +1,7 @@
 //! 자동 백업과 복원
 
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -9,9 +10,11 @@ use chrono::Local;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 
-use crate::{db, Error, Result, Store};
+use crate::{db, images, Error, Result, Store};
 
 const KEEP: usize = 14;
+/// 백업 폴더 안에서 이미지를 모아 두는 곳. 백업끼리 같은 이미지는 한 번만 저장한다.
+const IMAGES: &str = "images";
 /// 하루 한 번 만드는 백업: `calendar-2027-01-05.db`
 const DAILY: usize = "calendar-2027-01-05.db".len();
 
@@ -92,6 +95,8 @@ impl Store {
         let tmp = dir.join(format!("{name}.tmp"));
         let _ = fs::remove_file(&tmp);
         self.db.execute("VACUUM INTO ?1", [tmp.to_string_lossy()])?;
+        // 이미지를 먼저 복사해, 백업이 보이면 그 이미지도 반드시 있게 한다
+        images::copy_missing(&images::used(&self.db)?, &self.image_dir(), &dir.join(IMAGES))?;
         fs::rename(&tmp, dir.join(name))?;
         // 자동 백업과 직접 만든 백업을 따로 세어, 서로를 밀어내지 않게 한다
         for daily in [true, false] {
@@ -99,7 +104,27 @@ impl Store {
                 let _ = fs::remove_file(dir.join(&old.name));
             }
         }
+        self.sweep_backup_images(&dir);
         Ok(name.into())
+    }
+
+    /// 남아 있는 백업 어디에서도 쓰지 않는 이미지를 지운다. 백업을 하나라도 읽지 못하면 아무것도 지우지 않는다.
+    fn sweep_backup_images(&self, dir: &Path) {
+        let used = || -> Result<HashSet<String>> {
+            let mut all = HashSet::new();
+            for b in self.backups()?.list {
+                let flags = OpenFlags::SQLITE_OPEN_READ_ONLY;
+                all.extend(images::used(&Connection::open_with_flags(dir.join(b.name), flags)?)?);
+            }
+            Ok(all)
+        };
+        if let Ok(used) = used() {
+            for (hash, _) in images::list(&dir.join(IMAGES)) {
+                if !used.contains(&hash) {
+                    let _ = fs::remove_file(dir.join(IMAGES).join(hash));
+                }
+            }
+        }
     }
 
     /// 지금 상태를 먼저 백업한 뒤, 고른 백업으로 바꾼다.
@@ -124,9 +149,13 @@ impl Store {
         }
         let safety = self.backup_now()?;
         debug_assert_ne!(safety, name);
-        rusqlite::backup::Backup::new(&source, &mut self.db)?
-            .run_to_completion(1000, std::time::Duration::ZERO, None)?;
+        // 예전 버전의 백업에 없는 표를 가리키는 트리거가 남으면 데이터를 읽지 못한다
+        db::drop_triggers(&self.db)?;
+        let copied = rusqlite::backup::Backup::new(&source, &mut self.db)
+            .and_then(|b| b.run_to_completion(1000, std::time::Duration::ZERO, None));
         self.prepare()?;
+        copied?;
+        images::copy_missing(&images::used(&self.db)?, &dir.join(IMAGES), &self.image_dir())?;
         db::set_meta(&self.db, "backup_dir", &dir.to_string_lossy())
     }
 }

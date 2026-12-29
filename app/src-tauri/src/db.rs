@@ -2,7 +2,7 @@
 
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row};
 
-use crate::{wall, Category, Error, Event, EventInput, Result};
+use crate::{wall, Category, Error, Event, EventInput, Result, Template};
 
 /// 다른 프로그램의 SQLite 파일을 백업으로 잘못 복원하지 않도록 구별하는 값
 pub const APP_ID: i32 = 0x5443_414c;
@@ -32,7 +32,16 @@ CREATE TABLE trash(
 INSERT INTO categories(id, name, color, sort) VALUES
   ('base', '기본', '#1f6fe0', 0), ('todo', '할 일', '#2a8040', 1),
   ('due', '마감', '#d92d20', 2), ('meet', '회의', '#7a4fd0', 3);
-"];
+", r#"
+CREATE TABLE templates(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL,
+  category_id TEXT NOT NULL REFERENCES categories(id),
+  minutes INTEGER NOT NULL, body TEXT NOT NULL, sort INTEGER NOT NULL);
+INSERT INTO templates
+SELECT 'minutes', '회의록', '회의 {날짜}', coalesce((SELECT id FROM categories WHERE id = 'meet'), 'base'), 60, '{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"참석자"}]},{"type":"paragraph"},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"안건"}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"안건을 적어 주세요"}]}]}]},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"결정 사항"}]},{"type":"taskList","content":[{"type":"taskItem","attrs":{"checked":false},"content":[{"type":"paragraph","content":[{"type":"text","text":"담당자와 기한을 함께 적기"}]}]}]}]}', 0
+UNION ALL SELECT 'weekly', '주간보고', '주간보고 {날짜}', coalesce((SELECT id FROM categories WHERE id = 'due'), 'base'), 30, '{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"이번 주 한 일"}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph"}]}]},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"다음 주 할 일"}]},{"type":"taskList","content":[{"type":"taskItem","attrs":{"checked":false},"content":[{"type":"paragraph"}]}]},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"공유할 이슈"}]},{"type":"paragraph","content":[{"type":"text","text":"없음"}]}]}', 1
+UNION ALL SELECT 'request', '업무 요청', '', coalesce((SELECT id FROM categories WHERE id = 'todo'), 'base'), 30, '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"요청자","marks":[{"type":"bold"}]}]},{"type":"paragraph","content":[{"type":"text","text":"요청 내용","marks":[{"type":"bold"}]}]},{"type":"paragraph","content":[{"type":"text","text":"완료 기준","marks":[{"type":"bold"}]}]}]}', 2;
+"#];
 
 pub fn version(db: &Connection) -> Result<usize> {
     Ok(db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? as usize)
@@ -61,7 +70,7 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
 
 // ---------- 되돌리기 ----------
 
-const TRACKED: [&str; 4] = ["categories", "events", "exdates", "trash"];
+const TRACKED: [&str; 5] = ["categories", "events", "exdates", "trash", "templates"];
 const KEEP_STEPS: i64 = 50;
 
 /// 변경을 되돌리는 SQL을 트리거가 임시 테이블에 적는다. 앱을 종료하면 사라진다.
@@ -72,6 +81,7 @@ pub fn track_undo(db: &Connection) -> Result<()> {
          CREATE TEMP TABLE IF NOT EXISTS undo_log(seq INTEGER PRIMARY KEY, step INTEGER NOT NULL, sql TEXT NOT NULL);
          DELETE FROM undo_state; DELETE FROM undo_log; INSERT INTO undo_state VALUES (0, 0);",
     )?;
+    drop_triggers(db)?;
     for table in TRACKED {
         let columns: Vec<String> = db
             .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?
@@ -82,8 +92,7 @@ pub fn track_undo(db: &Connection) -> Result<()> {
         let values: Vec<_> = columns.iter().map(|c| format!("'||quote(old.{c})||'")).collect();
         let log = |event: &str, name: &str, sql: String| {
             format!(
-                "DROP TRIGGER IF EXISTS temp.undo_{table}_{name};
-                 CREATE TEMP TRIGGER undo_{table}_{name} {event} ON main.{table}
+                "CREATE TEMP TRIGGER undo_{table}_{name} {event} ON main.{table}
                  WHEN (SELECT active FROM undo_state) BEGIN
                  INSERT INTO undo_log(step, sql) SELECT step, '{sql}' FROM undo_state; END;"
             )
@@ -93,6 +102,15 @@ pub fn track_undo(db: &Connection) -> Result<()> {
             log("AFTER UPDATE", "u", format!("UPDATE {table} SET {} WHERE rowid='||old.rowid||'", set.join(","))),
             log("BEFORE DELETE", "d", format!("INSERT INTO {table}(rowid,{names}) VALUES('||old.rowid||',{})", values.join(","))),
         ].concat())?;
+    }
+    Ok(())
+}
+
+pub fn drop_triggers(db: &Connection) -> Result<()> {
+    for table in TRACKED {
+        for name in ["i", "u", "d"] {
+            db.execute_batch(&format!("DROP TRIGGER IF EXISTS temp.undo_{table}_{name}"))?;
+        }
     }
     Ok(())
 }
@@ -216,6 +234,35 @@ pub fn categories(db: &Connection) -> Result<Vec<Category>> {
         .query_map([], |r| {
             Ok(Category { id: r.get(0)?, name: r.get(1)?, color: r.get(2)?, visible: r.get(3)? })
         })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+pub fn templates(db: &Connection) -> Result<Vec<Template>> {
+    let found = db
+        .prepare_cached("SELECT id, name, title, category_id, minutes, body FROM templates ORDER BY sort, rowid")?
+        .query_map([], |r| {
+            Ok(Template {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                title: r.get(2)?,
+                category_id: r.get(3)?,
+                minutes: r.get(4)?,
+                body: r.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+/// 본문이 들어 있는 모든 글. 어떤 이미지를 쓰고 있는지 찾는 데 쓴다.
+pub fn bodies(db: &Connection) -> Result<Vec<String>> {
+    // 첫 버전의 백업에는 templates가 없다
+    let templates = if version(db)? >= 2 { " UNION ALL SELECT body FROM templates" } else { "" };
+    let sql = format!("SELECT body FROM events UNION ALL SELECT payload FROM trash{templates}");
+    let found = db
+        .prepare(&sql)?
+        .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(found)
 }

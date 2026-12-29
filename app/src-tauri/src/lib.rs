@@ -3,6 +3,7 @@
 pub mod api;
 mod backup;
 mod db;
+pub mod images;
 mod model;
 mod repeat;
 mod store;
