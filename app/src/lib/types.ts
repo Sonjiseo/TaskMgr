@@ -1,0 +1,69 @@
+import type { Day, Wall } from './dates';
+
+/** `src-tauri/src/model.rs`와 같은 모양 */
+export interface EventInput {
+  category_id: string;
+  title: string;
+  location: string;
+  body: string;
+  all_day: boolean;
+  start: Wall;
+  end: Wall;
+  rrule: string | null;
+  repeat_until: Day | null;
+}
+export interface Occurrence extends EventInput {
+  id: string;
+  date: Day;
+}
+export type Scope = 'one' | 'next' | 'all';
+export interface Category {
+  id: string;
+  name: string;
+  color: string;
+  visible: boolean;
+}
+export interface TrashItem {
+  id: string;
+  scope: Scope;
+  days_left: number;
+  event: Occurrence;
+}
+export interface Settings {
+  theme: 'auto' | 'light' | 'dark';
+  accent: string;
+  shape: 'soft' | 'solid' | 'bar';
+  motion: boolean;
+  density: 'normal' | 'cozy' | 'tight';
+  first_day: 0 | 1;
+  weekend: boolean;
+  work_start: number;
+  work_end: number;
+}
+export interface Data {
+  settings: Settings;
+  categories: Category[];
+  counts: Record<string, number>;
+  events: Occurrence[];
+  trash: TrashItem[];
+}
+export interface Backups {
+  dir: string;
+  list: { name: string; daily: boolean; bytes: number; at: Wall }[];
+}
+export const BASE_CATEGORY = 'base';
+
+export type Command =
+  | { cmd: 'load'; from: Day; to: Day }
+  | { cmd: 'create_event'; event: EventInput }
+  | { cmd: 'update_event'; id: string; date: Day; scope: Scope; event: EventInput }
+  | { cmd: 'delete_event'; id: string; date: Day; scope: Scope }
+  | { cmd: 'restore_event'; id: string }
+  | { cmd: 'purge'; ids: string[] }
+  | { cmd: 'add_category'; name: string; color: string }
+  | { cmd: 'set_category'; category: Category }
+  | { cmd: 'move_category'; id: string; by: number }
+  | { cmd: 'delete_category'; id: string }
+  | { cmd: 'set_settings'; settings: Settings }
+  | { cmd: 'undo' | 'backups' | 'backup_now' }
+  | { cmd: 'restore_backup'; name: string };

@@ -1,0 +1,380 @@
+use std::{fs, path::PathBuf};
+
+use chrono::{Datelike, NaiveDate, Weekday};
+use team_calendar::{
+    api::{self, Command},
+    wall, Category, EventInput, Scope, Settings, Store, BASE_CATEGORY,
+};
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new(name: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("team-calendar-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        Self(p)
+    }
+    fn open(&self) -> Store {
+        Store::open(&self.0).unwrap()
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn d(s: &str) -> NaiveDate {
+    s.parse().unwrap()
+}
+fn ev(title: &str, start: &str, end: &str) -> EventInput {
+    EventInput {
+        category_id: "meet".into(),
+        title: title.into(),
+        location: String::new(),
+        body: String::new(),
+        all_day: false,
+        start: wall::parse(start).unwrap(),
+        end: wall::parse(end).unwrap(),
+        rrule: None,
+        repeat_until: None,
+    }
+}
+fn every(rule: &str, start: &str, end: &str) -> EventInput {
+    EventInput { rrule: Some(rule.into()), ..ev("반복", start, end) }
+}
+/// 기간 안의 `날짜 시각 제목`
+fn show(s: &Store, from: &str, to: &str) -> Vec<String> {
+    s.occurrences(d(from), d(to))
+        .unwrap()
+        .iter()
+        .map(|o| format!("{} {}", o.input.start.format("%m-%d %H:%M"), o.input.title))
+        .collect()
+}
+
+const WEEKLY: &str = "FREQ=WEEKLY";
+const WEEKDAYS: &str = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR";
+
+#[test]
+fn starts_with_default_categories() {
+    let dir = Dir::new("defaults");
+    let names: Vec<_> = dir.open().categories().unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["기본", "할 일", "마감", "회의"]);
+}
+
+#[test]
+fn events_survive_reopening() {
+    let dir = Dir::new("reopen");
+    let mut input = ev("회의 'O''Brien' 🙂", "2027-01-05T09:30", "2027-01-05T10:00");
+    input.body = "첫 줄\n둘째 줄".into();
+    dir.open().create_event(input.clone()).unwrap();
+    assert_eq!(dir.open().occurrences(d("2027-01-05"), d("2027-01-06")).unwrap()[0].input, input);
+}
+
+#[test]
+fn range_edges_are_half_open() {
+    let dir = Dir::new("edges");
+    let mut s = dir.open();
+    s.create_event(ev("자정 전", "2027-01-04T23:00", "2027-01-05T00:00")).unwrap();
+    s.create_event(ev("자정 넘김", "2027-01-04T23:00", "2027-01-05T01:00")).unwrap();
+    s.create_event(ev("다음 날", "2027-01-06T00:00", "2027-01-06T01:00")).unwrap();
+    assert_eq!(show(&s, "2027-01-05", "2027-01-06"), ["01-04 23:00 자정 넘김"]);
+}
+
+#[test]
+fn all_day_events_stay_on_their_days() {
+    let dir = Dir::new("allday");
+    let mut s = dir.open();
+    let e = EventInput { all_day: true, ..ev("교육", "2027-01-05T00:00", "2027-01-07T00:00") };
+    s.create_event(e.clone()).unwrap();
+    for (day, n) in [("2027-01-04", 0), ("2027-01-05", 1), ("2027-01-06", 1), ("2027-01-07", 0)] {
+        let next = d(day).succ_opt().unwrap();
+        assert_eq!(s.occurrences(d(day), next).unwrap().len(), n, "{day}");
+    }
+    assert!(s.create_event(EventInput { end: wall::parse("2027-01-06T10:00").unwrap(), ..e }).is_err());
+}
+
+#[test]
+fn bad_input_is_rejected() {
+    let dir = Dir::new("bad");
+    let mut s = dir.open();
+    let t = "2027-01-05T09:00";
+    assert!(s.create_event(ev("같은 시각", t, t)).is_err());
+    assert!(s.create_event(every("FREQ=NOPE", t, "2027-01-05T10:00")).is_err());
+    assert!(s.create_event(every("FREQ=DAILY\nEXDATE:20270105", t, "2027-01-05T10:00")).is_err());
+    assert!(s.create_event(every("FREQ=DAILY;COUNT=3", t, "2027-01-05T10:00")).is_err());
+    let e = EventInput { category_id: "없음".into(), ..ev("카테고리", t, "2027-01-05T10:00") };
+    assert!(s.create_event(e).is_err());
+    assert!(show(&s, "2027-01-01", "2027-02-01").is_empty());
+    assert!(!s.undo().unwrap(), "실패한 변경은 되돌리기에 남지 않는다");
+}
+
+#[test]
+fn repeats() {
+    let dir = Dir::new("repeats");
+    let mut s = dir.open();
+    // 토요일에 만든 평일 반복은 월요일부터 시작한다
+    let id = s.create_event(every(WEEKDAYS, "2027-01-02T09:00", "2027-01-02T09:15")).unwrap();
+    let all = s.occurrences(d("2027-01-01"), d("2027-01-16")).unwrap();
+    assert_eq!(all.len(), 10);
+    assert_eq!(all[0].date, d("2027-01-04"));
+    assert!(all.iter().all(|o| !matches!(o.date.weekday(), Weekday::Sat | Weekday::Sun)));
+    s.delete_event(&id, d("2027-01-04"), Scope::All).unwrap();
+
+    // 31일 반복은 31일이 없는 달을 건너뛴다
+    s.create_event(every("FREQ=MONTHLY", "2027-01-31T09:00", "2027-01-31T10:00")).unwrap();
+    assert_eq!(show(&s, "2027-01-01", "2027-06-01"), ["01-31 09:00 반복", "03-31 09:00 반복", "05-31 09:00 반복"]);
+}
+
+#[test]
+fn repeat_until_includes_the_last_day_and_far_future_works() {
+    let dir = Dir::new("until");
+    let mut s = dir.open();
+    let e = every("FREQ=DAILY", "2027-01-05T23:00", "2027-01-06T01:00");
+    s.create_event(EventInput { repeat_until: Some(d("2027-01-07")), ..e.clone() }).unwrap();
+    assert_eq!(show(&s, "2027-01-01", "2027-02-01").len(), 3);
+    // 마지막 회차가 자정을 넘긴 부분
+    assert_eq!(show(&s, "2027-01-08", "2027-01-09"), ["01-07 23:00 반복"]);
+    s.create_event(e).unwrap();
+    assert_eq!(show(&s, "2047-01-05", "2047-01-06").len(), 2);
+}
+
+#[test]
+fn change_one() {
+    let dir = Dir::new("one");
+    let mut s = dir.open();
+    let id = s.create_event(every(WEEKLY, "2027-01-04T10:00", "2027-01-04T11:00")).unwrap();
+    s.update_event(&id, d("2027-01-11"), Scope::One, ev("옮김", "2027-01-12T15:00", "2027-01-12T16:00")).unwrap();
+    assert_eq!(show(&s, "2027-01-01", "2027-01-20"), ["01-04 10:00 반복", "01-12 15:00 옮김", "01-18 10:00 반복"]);
+    assert!(s.undo().unwrap());
+    assert_eq!(show(&s, "2027-01-01", "2027-01-20"), ["01-04 10:00 반복", "01-11 10:00 반복", "01-18 10:00 반복"]);
+}
+
+#[test]
+fn one_can_move_past_the_end_of_the_series() {
+    let dir = Dir::new("past");
+    let mut s = dir.open();
+    let rule = EventInput { repeat_until: Some(d("2027-01-05")), ..every("FREQ=DAILY", "2027-01-04T10:00", "2027-01-04T11:00") };
+    let id = s.create_event(rule.clone()).unwrap();
+    let moved = EventInput { start: wall::parse("2027-01-09T10:00").unwrap(), end: wall::parse("2027-01-09T11:00").unwrap(), ..rule };
+    s.update_event(&id, d("2027-01-05"), Scope::One, moved).unwrap();
+    assert_eq!(show(&s, "2027-01-01", "2027-02-01"), ["01-04 10:00 반복", "01-09 10:00 반복"]);
+}
+
+#[test]
+fn change_next_carries_later_exceptions() {
+    let dir = Dir::new("next");
+    let mut s = dir.open();
+    let id = s.create_event(every(WEEKLY, "2027-01-04T10:00", "2027-01-04T11:00")).unwrap();
+    s.delete_event(&id, d("2027-01-25"), Scope::One).unwrap();
+    s.update_event(&id, d("2027-02-01"), Scope::One, ev("따로", "2027-02-01T20:00", "2027-02-01T21:00")).unwrap();
+    // 11일부터 화요일 오후로
+    s.update_event(&id, d("2027-01-11"), Scope::Next, every(WEEKLY, "2027-01-12T14:00", "2027-01-12T15:00")).unwrap();
+    assert_eq!(
+        show(&s, "2027-01-01", "2027-02-12"),
+        ["01-04 10:00 반복", "01-12 14:00 반복", "01-19 14:00 반복", "02-01 20:00 따로", "02-09 14:00 반복"]
+    );
+}
+
+#[test]
+fn change_all_moves_every_occurrence() {
+    let dir = Dir::new("all");
+    let mut s = dir.open();
+    let id = s.create_event(every(WEEKLY, "2027-01-04T10:00", "2027-01-04T11:00")).unwrap();
+    s.delete_event(&id, d("2027-01-18"), Scope::One).unwrap();
+    // 둘째 회차를 하루 뒤로 끌어 전체에 적용
+    s.update_event(&id, d("2027-01-11"), Scope::All, every(WEEKLY, "2027-01-12T09:00", "2027-01-12T10:30")).unwrap();
+    assert_eq!(show(&s, "2027-01-01", "2027-02-01"), ["01-05 09:00 반복", "01-12 09:00 반복", "01-26 09:00 반복"]);
+    // 반복을 없애면 보고 있던 회차만 남는다
+    s.update_event(&id, d("2027-01-12"), Scope::All, ev("한 번", "2027-01-12T09:00", "2027-01-12T10:00")).unwrap();
+    assert_eq!(show(&s, "2027-01-01", "2027-03-01"), ["01-12 09:00 한 번"]);
+}
+
+#[test]
+fn trash_restores_each_scope() {
+    let dir = Dir::new("trash");
+    let mut s = dir.open();
+    let id = s.create_event(every(WEEKLY, "2027-01-04T10:00", "2027-01-04T11:00")).unwrap();
+    s.update_event(&id, d("2027-01-25"), Scope::One, ev("따로", "2027-01-25T20:00", "2027-01-25T21:00")).unwrap();
+    let before = show(&s, "2027-01-01", "2027-02-10");
+    for (scope, left) in [(Scope::One, before.len() - 1), (Scope::Next, 1), (Scope::All, 0)] {
+        let t = s.delete_event(&id, d("2027-01-11"), scope).unwrap();
+        assert_eq!(show(&s, "2027-01-01", "2027-02-10").len(), left, "{scope:?}");
+        let item = &s.trash().unwrap()[0];
+        assert_eq!((item.scope, item.days_left, item.event.date), (scope, 7, d("2027-01-11")));
+        s.restore_event(&t).unwrap();
+        assert_eq!(show(&s, "2027-01-01", "2027-02-10"), before, "{scope:?}");
+        assert!(s.trash().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn restoring_after_the_series_is_gone_makes_a_single_event() {
+    let dir = Dir::new("orphan");
+    let mut s = dir.open();
+    let id = s.create_event(every(WEEKLY, "2027-01-04T10:00", "2027-01-04T11:00")).unwrap();
+    let one = s.delete_event(&id, d("2027-01-11"), Scope::One).unwrap();
+    let all = s.delete_event(&id, d("2027-01-04"), Scope::All).unwrap();
+    s.restore_event(&one).unwrap();
+    assert_eq!(show(&s, "2027-01-01", "2027-03-01"), ["01-11 10:00 반복"]);
+    // 전체를 되살려도 11일이 두 번 나오지 않는다
+    s.restore_event(&all).unwrap();
+    assert_eq!(show(&s, "2027-01-01", "2027-01-20"), ["01-04 10:00 반복", "01-11 10:00 반복", "01-18 10:00 반복"]);
+}
+
+#[test]
+fn trash_expires_and_purge_cannot_be_undone() {
+    let dir = Dir::new("purge");
+    let mut s = dir.open();
+    let mut remove = |t: &str| {
+        let id = s.create_event(ev(t, "2027-01-04T10:00", "2027-01-04T11:00")).unwrap();
+        s.delete_event(&id, d("2027-01-04"), Scope::All).unwrap()
+    };
+    let (old, now) = (remove("오래됨"), remove("방금"));
+    rusqlite::Connection::open(dir.0.join("calendar.db"))
+        .unwrap()
+        .execute("UPDATE trash SET deleted_at = deleted_at - 7*86400 WHERE id = ?1", [&old])
+        .unwrap();
+    assert_eq!(s.trash().unwrap().len(), 1);
+    s.housekeeping().unwrap();
+    assert!(s.restore_event(&old).is_err());
+    s.purge(&[now]).unwrap();
+    assert!(s.trash().unwrap().is_empty());
+    assert!(!s.undo().unwrap());
+}
+
+#[test]
+fn undo_walks_back_every_change() {
+    let dir = Dir::new("undo");
+    let mut s = dir.open();
+    let id = s.create_event(every(WEEKLY, "2027-01-04T10:00", "2027-01-04T11:00")).unwrap();
+    s.update_event(&id, d("2027-01-11"), Scope::One, ev("따로", "2027-01-11T20:00", "2027-01-11T21:00")).unwrap();
+    let cat = s.add_category("외근", "#123456").unwrap();
+    let state = |s: &Store| (show(s, "2027-01-01", "2027-02-01"), s.categories().unwrap(), s.trash().unwrap().len());
+    let mut states = vec![state(&s)];
+    s.update_event(&id, d("2027-01-04"), Scope::All, EventInput { category_id: cat.clone(), ..every(WEEKLY, "2027-01-05T10:00", "2027-01-05T11:00") }).unwrap();
+    states.push(state(&s));
+    s.move_category(&cat, -4).unwrap();
+    states.push(state(&s));
+    s.delete_category(&cat).unwrap();
+    states.push(state(&s));
+    s.delete_event(&id, d("2027-01-05"), Scope::All).unwrap();
+    for want in states.iter().rev() {
+        assert!(s.undo().unwrap());
+        assert_eq!(&state(&s), want);
+    }
+    while s.undo().unwrap() {}
+    assert_eq!(state(&s), (vec![], Dir::new("undo-empty").open().categories().unwrap(), 0));
+}
+
+#[test]
+fn categories() {
+    let dir = Dir::new("cats");
+    let mut s = dir.open();
+    s.create_event(ev("회의", "2027-01-04T10:00", "2027-01-04T11:00")).unwrap();
+    assert!(s.delete_category(BASE_CATEGORY).is_err());
+    let mut c = s.categories().unwrap().remove(3);
+    // 이어서 고친 이름은 한 번에 되돌린다
+    for name in ["미", "미팅"] {
+        c = Category { name: name.into(), ..c };
+        s.set_category(&c).unwrap();
+    }
+    // 숨기기는 되돌리기에 들어가지 않는다
+    s.set_category(&Category { visible: false, ..c.clone() }).unwrap();
+    assert!(s.undo().unwrap());
+    assert_eq!(s.categories().unwrap()[3].name, "회의");
+    assert!(s.set_category(&Category { color: "red;}".into(), ..c.clone() }).is_err());
+    assert!(s.set_category(&Category { name: "  ".into(), ..c }).is_err());
+    s.delete_category("meet").unwrap();
+    assert_eq!(s.counts().unwrap()[BASE_CATEGORY], 1);
+}
+
+#[test]
+fn backup_and_restore() {
+    let dir = Dir::new("backup");
+    let mut s = dir.open();
+    s.create_event(ev("백업됨", "2027-01-04T10:00", "2027-01-04T11:00")).unwrap();
+    s.housekeeping().unwrap();
+    s.housekeeping().unwrap();
+    let list = s.backups().unwrap().list;
+    assert_eq!((list.len(), list[0].daily), (1, true), "하루에 하나만 만든다");
+    s.create_event(ev("나중", "2027-01-04T12:00", "2027-01-04T13:00")).unwrap();
+    s.restore_backup(&list[0].name).unwrap();
+    assert_eq!(show(&s, "2027-01-01", "2027-02-01"), ["01-04 10:00 백업됨"]);
+    assert!(!s.undo().unwrap());
+    // 복원 직전 상태도 백업되어 다시 돌아갈 수 있다
+    let safety = s.backups().unwrap().list.into_iter().find(|b| !b.daily).unwrap();
+    s.restore_backup(&safety.name).unwrap();
+    assert_eq!(show(&s, "2027-01-01", "2027-02-01").len(), 2);
+    // 복원한 뒤에도 변경과 되돌리기가 된다
+    s.create_event(ev("새로", "2027-01-05T12:00", "2027-01-05T13:00")).unwrap();
+    assert!(s.undo().unwrap());
+}
+
+#[test]
+fn restore_refuses_foreign_files() {
+    let dir = Dir::new("foreign");
+    let mut s = dir.open();
+    s.create_event(ev("그대로", "2027-01-04T10:00", "2027-01-04T11:00")).unwrap();
+    s.backup_now().unwrap();
+    let folder = s.backups().unwrap().dir;
+    fs::write(folder.join("calendar-2020-01-01.db"), b"not a database, only text here").unwrap();
+    rusqlite::Connection::open(folder.join("calendar-2020-01-02.db")).unwrap().execute_batch("CREATE TABLE x(y)").unwrap();
+    for name in ["calendar-2020-01-01.db", "calendar-2020-01-02.db", "calendar-2019-01-01.db", "../calendar.db", "calendar-/../1.db"] {
+        assert!(s.restore_backup(name).is_err(), "{name}");
+    }
+    assert_eq!(show(&s, "2027-01-01", "2027-02-01").len(), 1);
+}
+
+#[test]
+fn old_backups_are_pruned_but_other_files_are_kept() {
+    let dir = Dir::new("prune");
+    let mut s = dir.open();
+    let folder = dir.0.join("다른 폴더");
+    s.set_backup_dir(&folder).unwrap();
+    fs::write(folder.join("내 파일.db"), "x").unwrap();
+    for i in 0..20 {
+        fs::write(folder.join(format!("calendar-2026-01-{:02}.db", i + 1)), "x").unwrap();
+    }
+    s.housekeeping().unwrap();
+    let list = s.backups().unwrap().list;
+    assert_eq!(list.iter().filter(|b| b.daily).count(), 14);
+    assert_eq!(list.iter().filter(|b| !b.daily).count(), 1);
+    assert!(folder.join("내 파일.db").exists());
+    assert!(s.set_backup_dir("relative".as_ref()).is_err());
+}
+
+#[test]
+fn settings_are_checked_and_saved() {
+    let dir = Dir::new("settings");
+    let mut s = dir.open();
+    let want = Settings { first_day: 0, work_start: 8, ..Default::default() };
+    s.set_settings(&want).unwrap();
+    assert!(s.set_settings(&Settings { work_start: 20, ..want.clone() }).is_err());
+    assert_eq!(dir.open().settings().unwrap(), want);
+}
+
+#[test]
+fn data_from_a_newer_version_is_not_touched() {
+    let dir = Dir::new("newer");
+    drop(dir.open());
+    rusqlite::Connection::open(dir.0.join("calendar.db")).unwrap().pragma_update(None, "user_version", 999).unwrap();
+    assert!(Store::open(&dir.0).err().unwrap().to_string().contains("업데이트"));
+}
+
+#[test]
+fn commands_round_trip_as_json() {
+    let dir = Dir::new("json");
+    let mut s = dir.open();
+    let mut run = |v: serde_json::Value| api::run(&mut s, serde_json::from_value::<Command>(v).unwrap()).unwrap();
+    let id = run(serde_json::json!({"cmd": "create_event", "event": {
+        "category_id": "meet", "title": "주간 회의", "start": "2027-01-04T10:00", "end": "2027-01-04T11:00", "rrule": WEEKLY
+    }}));
+    let all = run(serde_json::json!({"cmd": "load", "from": "2027-01-04", "to": "2027-01-18"}));
+    assert_eq!(all["events"].as_array().unwrap().len(), 2);
+    assert_eq!(all["events"][1]["id"], id);
+    assert_eq!(all["events"][1]["date"], "2027-01-11");
+    assert_eq!(all["events"][1]["start"], "2027-01-11T10:00");
+    assert_eq!(all["settings"]["density"], "normal");
+    run(serde_json::json!({"cmd": "delete_event", "id": id, "date": "2027-01-11", "scope": "next"}));
+    assert_eq!(run(serde_json::json!({"cmd": "undo"})), true);
+}

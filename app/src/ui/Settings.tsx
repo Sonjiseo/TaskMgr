@@ -1,0 +1,249 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { call, inApp, openBackupDir, pickBackupDir } from '../lib/api';
+import { toneVars } from '../lib/color';
+import { clock, dayLabel, dayOf, minutesOf } from '../lib/dates';
+import { PALETTE } from '../lib/color';
+import { repeatName } from '../lib/repeat';
+import { BASE_CATEGORY, type Backups, type Category, type Settings as S, type TrashItem } from '../lib/types';
+import { animate, moving } from '../motion';
+import { categoryOf, change, HOUR, purge, refresh, saveSettings, say, setCategory, useApp, type Tab } from '../state';
+import { Colors, Icon, Modal, Seg, Sure, useLast, useThumb } from './parts';
+import { whenText } from './Popover';
+
+const css = (v: Record<string, string | number>) => v as React.CSSProperties;
+
+function Card({ on, name, note, onPick, children }: { on: boolean; name: string; note: string; onPick: () => void; children: ReactNode }) {
+  return <button type="button" className="card" aria-pressed={on} onClick={onPick}>{children}<span>{name}</span><small>{note}</small></button>;
+}
+
+function Env() {
+  const s = useApp((a) => a.settings), cats = useApp((a) => a.categories), dark = useApp((a) => a.dark);
+  const shape = (v: S['shape']) => (
+    <span className={`shp${v === 'bar' ? ' bar' : ''}`} aria-hidden="true">
+      {cats.slice(0, 3).map((c, i) => <span key={c.id} className="ev" style={toneVars(c.color, v, dark)}><b>{c.name}</b><small>{10 + i}:00</small></span>)}
+    </span>
+  );
+  // 실제 간격을 60%로 줄여 보여준다
+  const density = (px: number) => {
+    const h = px * 0.6, a = cats[0], b = cats[1] ?? cats[0];
+    return (
+      <span className="dns" style={css({ '--h': `${h}px` })} aria-hidden="true">
+        {Array.from({ length: Math.ceil(134 / h) }, (_, i) => <i key={i} style={{ top: i * h + 4 }}>{9 + i}</i>)}
+        <span className="ev" style={{ ...toneVars(a.color, s.shape, dark), top: 1, height: h - 2 }}><b>{a.name}</b></span>
+        <span className="ev" style={{ ...toneVars(b.color, s.shape, dark), top: h + 1, height: h * 1.5 - 2 }}><b>{b.name}</b></span>
+      </span>
+    );
+  };
+  const hours = (px: number) => `한 화면에 약 ${Math.min(24, Math.round(((document.querySelector('#cal')?.clientHeight ?? 700) - 84) / px))}시간`;
+  const hourPick = (label: string, value: number, from: number, to: number, save: (v: number) => void) => (
+    <select className="in" aria-label={label} style={{ width: 92 }} value={value} onChange={(e) => save(+e.target.value)}>
+      {Array.from({ length: to - from + 1 }, (_, i) => <option key={i} value={from + i}>{from + i}시</option>)}
+    </select>
+  );
+  return (
+    <div className="two">
+      <div className="fl">
+        <div><span>테마</span><Seg label="테마" value={s.theme} options={[['auto', '시스템'], ['light', '라이트'], ['dark', '다크']]} onPick={(theme, e) => saveSettings({ theme }, { x: e.clientX, y: e.clientY })} /></div>
+        <div><span>강조색</span><Colors value={s.accent} onPick={(accent) => saveSettings({ accent })} /></div>
+        <div><span>움직임</span><Seg label="움직임" value={s.motion} options={[[true, '부드럽게'], [false, '최소']]} onPick={(motion) => saveSettings({ motion })} /></div>
+        <div><span>한 주의 시작</span><Seg label="한 주의 시작" value={s.first_day} options={[[1, '월요일'], [0, '일요일']]} onPick={(first_day) => saveSettings({ first_day })} /></div>
+        <div><span>주말</span><Seg label="주말" value={s.weekend} options={[[true, '표시'], [false, '숨김']]} onPick={(weekend) => saveSettings({ weekend })} /></div>
+      </div>
+      <div>
+        <span className="lab">일정 모양</span>
+        <div className="cards">
+          {([['soft', '옅은 채움', '글자가 편안함'], ['solid', '채움', '색이 또렷함'], ['bar', '막대', '가장 차분함']] as const).map(([v, name, note]) => (
+            <Card key={v} on={s.shape === v} name={name} note={note} onPick={() => saveSettings({ shape: v })}>{shape(v)}</Card>
+          ))}
+        </div>
+        <span className="lab">간격</span>
+        <div className="cards">
+          {([['cozy', '여유'], ['normal', '보통'], ['tight', '촘촘']] as const).map(([v, name]) => (
+            <Card key={v} on={s.density === v} name={name} note={hours(HOUR[v])} onPick={() => saveSettings({ density: v })}>{density(HOUR[v])}</Card>
+          ))}
+        </div>
+        <span className="lab">근무 시간</span>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {hourPick('근무 시작', s.work_start, 0, 12, (work_start) => saveSettings({ work_start }))}~{hourPick('근무 종료', s.work_end, 13, 24, (work_end) => saveSettings({ work_end }))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CategoryForm({ c, index, count }: { c: Category; index: number; count: number }) {
+  const s = useApp((a) => a.settings), dark = useApp((a) => a.dark);
+  const [name, setName] = useState(c.name);
+  const wait = useRef(0);
+  const latest = useRef(c);
+  latest.current = c;
+  // 바깥에서 이름이 바뀌면(되돌리기) 입력칸도 맞춘다
+  useEffect(() => setName((now) => (now.trim() === c.name ? now : c.name)), [c.name]);
+  const save = (v: string) => { if (v.trim() && v.trim() !== latest.current.name) setCategory({ ...latest.current, name: v.trim() }); };
+  const pending = useRef<string | null>(null);
+  const flush = () => { clearTimeout(wait.current); if (pending.current !== null) save(pending.current); pending.current = null; };
+  useEffect(() => flush, []);
+  const shown = name.trim() || c.name;
+  return (
+    <div className="dt">
+      <div>
+        <label className="lab" htmlFor="cat-name">이름</label>
+        <input id="cat-name" className="in" value={name} maxLength={20} autoComplete="off"
+          onChange={(e) => { setName(e.target.value); pending.current = e.target.value; clearTimeout(wait.current); wait.current = window.setTimeout(flush, 300); }}
+          onBlur={() => { flush(); if (!name.trim()) setName(c.name); }} />
+      </div>
+      <div><span className="lab">색</span><Colors value={c.color} onPick={(color) => setCategory({ ...latest.current, color })} /></div>
+      <div>
+        <span className="lab">목록 순서</span>
+        <div className="en">
+          <button className="btn o" disabled={!index} aria-label="위로" onClick={() => change({ cmd: 'move_category', id: c.id, by: -1 })}><Icon name="up" size={18} /></button>
+          <button className="btn o" disabled={index === count - 1} aria-label="아래로" onClick={() => change({ cmd: 'move_category', id: c.id, by: 1 })}><Icon name="down" size={18} /></button>
+        </div>
+      </div>
+      <div>
+        <span className="lab">미리보기</span>
+        <div className={`pv${s.shape === 'bar' ? ' bar' : ''}`}><div className="g2">
+          <div className="ev" style={toneVars(c.color, s.shape, dark)}><b>{shown}</b><small>10:00~11:00</small></div>
+          <div className="ev chip tl solo" style={{ ...toneVars(c.color, s.shape, dark), alignSelf: 'center' }}><i className="dot" /><small>10:00</small><b>{shown}</b></div>
+        </div></div>
+      </div>
+      {c.id === BASE_CATEGORY
+        ? <p className="sm">기본 카테고리는 지울 수 없습니다. 다른 카테고리를 지우면 그 안의 일정이 여기로 옮겨집니다.</p>
+        : <div><button className="btn o" onClick={() => { pending.current = null; useApp.setState({ picked: BASE_CATEGORY }); void change({ cmd: 'delete_category', id: c.id }, `‘${c.name}’ 카테고리를 지우고 일정은 기본 카테고리로 옮겼습니다`); }}><Icon name="bin" size={18} />카테고리 삭제</button></div>}
+    </div>
+  );
+}
+
+export async function addCategory() {
+  const used = new Set(useApp.getState().categories.map((c) => c.color));
+  const id = await change<string>({ cmd: 'add_category', name: '새 카테고리', color: PALETTE.find((c) => !used.has(c)) ?? PALETTE[0] });
+  if (!id) return;
+  useApp.setState({ tab: 'cat', picked: id });
+  requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#cat-name')?.select());
+}
+
+function Categories() {
+  const cats = useApp((a) => a.categories), counts = useApp((a) => a.counts), picked = useApp((a) => a.picked);
+  const c = categoryOf(cats, picked);
+  return (
+    <div className="md">
+      <div className="ls">
+        {cats.map((k) => (
+          <button key={k.id} aria-current={k === c || undefined} onClick={() => useApp.setState({ picked: k.id })}>
+            <i className="dot" style={css({ '--ec': k.color })} /><b>{k.name}</b><small>{counts[k.id] ?? 0}</small>
+          </button>
+        ))}
+        <button className="ad1" onClick={addCategory}><Icon name="plus" size={18} />카테고리 추가</button>
+      </div>
+      <CategoryForm key={c.id} c={c} index={cats.indexOf(c)} count={cats.length} />
+    </div>
+  );
+}
+
+function Trash() {
+  const trash = useApp((a) => a.trash), cats = useApp((a) => a.categories);
+  const [leaving, setLeaving] = useState<{ ids: string[]; dx: number }>({ ids: [], dx: 0 });
+  // 줄이 빠져나간 뒤에 실제로 지우거나 되살린다
+  const out = (ids: string[], dx: number, run: () => Promise<unknown>) => {
+    setLeaving({ ids, dx });
+    setTimeout(() => void run().finally(() => setLeaving({ ids: [], dx: 0 })), moving() ? 190 : 0);
+  };
+  const part = (t: TrashItem) => (t.scope === 'one' ? ', 반복 중 하루' : t.scope === 'next' ? ', 이 날짜부터 반복' : t.event.rrule ? `, ${repeatName(t.event.rrule)}` : '');
+  return (
+    <>
+      <div className="hd">
+        <p className="sm" style={{ fontSize: 14 }}>삭제한 일정은 7일 동안 보관한 뒤 완전히 지웁니다.</p>
+        {trash.length > 0 && <Sure className="btn o" confirm={`${trash.length}개 모두 완전히 삭제`} onSure={() => { const ids = trash.map((t) => t.id); out(ids, 30, () => purge(ids)); }}>휴지통 비우기</Sure>}
+      </div>
+      {trash.map((t) => (
+        <div key={t.id} className={`tr${leaving.ids.includes(t.id) ? ' leave' : ''}`} style={css({ '--dx': `${leaving.dx}px` })}>
+          <i className="dot" style={css({ '--ec': categoryOf(cats, t.event.category_id).color })} />
+          <div><b>{t.event.title}</b><span className="sm">{whenText(t.event)}{part(t)}, <span style={t.days_left <= 2 ? { color: 'var(--acct)', fontWeight: 600 } : undefined}>{t.days_left}일 뒤 완전히 삭제</span></span></div>
+          <button className="btn o" aria-label={`${t.event.title} 복원`} onClick={() => out([t.id], -30, () => change({ cmd: 'restore_event', id: t.id }, `‘${t.event.title}’ 일정을 복원했습니다`))}>복원</button>
+          <Sure label={`${t.event.title} 바로 삭제`} confirm="되돌릴 수 없음, 삭제" onSure={() => out([t.id], 30, () => purge([t.id]))}>바로 삭제</Sure>
+        </div>
+      ))}
+      {!trash.length && <div className="none"><p>삭제된 일정이 없습니다.</p></div>}
+    </>
+  );
+}
+
+function Backup() {
+  const [b, setB] = useState<Backups | null>(null);
+  const [busy, setBusy] = useState(false);
+  const read = () => call<Backups>({ cmd: 'backups' }).then(setB, (e) => say(String(e)));
+  useEffect(() => void read(), []);
+  const run = async (f: () => Promise<string | false>) => {
+    setBusy(true);
+    try {
+      const text = await f();
+      if (text) say(text);
+    } catch (e) {
+      say(String(e));
+    }
+    await read();
+    setBusy(false);
+  };
+  const size = (n: number) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1048576).toFixed(1)}MB`);
+  if (!b) return null;
+  return (
+    <>
+      <div className="hd">
+        <p className="sm" style={{ fontSize: 14 }}>하루에 한 번 자동으로 백업하고 최근 14개를 보관합니다. PC 고장에 대비하려면 다른 드라이브나 네트워크 폴더로 바꾸세요.</p>
+        <button className="btn k" disabled={busy} onClick={() => run(async () => { await call({ cmd: 'backup_now' }); return '백업했습니다'; })}>지금 백업</button>
+      </div>
+      <span className="lab">백업 폴더</span>
+      <div className="path">{b.dir}</div>
+      {inApp && (
+        <div style={{ display: 'flex', gap: 8, margin: '10px 0 0' }}>
+          <button className="btn o" disabled={busy} onClick={() => run(async () => (await pickBackupDir()) && '백업 폴더를 바꿨습니다')}>폴더 바꾸기</button>
+          <button className="btn" onClick={() => void openBackupDir().catch((e) => say(String(e)))}>폴더 열기</button>
+        </div>
+      )}
+      <span className="lab" style={{ marginTop: 24 }}>백업 목록</span>
+      {b.list.map((x) => (
+        <div className="tr bk" key={x.name}>
+          <div><b>{dayLabel(dayOf(x.at))} {clock(minutesOf(x.at))}</b><span className="sm">{x.daily ? '자동' : '직접 또는 복원 직전'}, {size(x.bytes)}</span></div>
+          <Sure className="btn o" label={`${dayLabel(dayOf(x.at))} 백업으로 복원`} confirm="지금 일정을 이 백업으로 바꾸기" onSure={() => run(async () => { await call({ cmd: 'restore_backup', name: x.name }); await refresh(); return '복원했습니다. 복원하기 직전 상태도 백업해 두었습니다'; })}>복원</Sure>
+        </div>
+      ))}
+      {!b.list.length && <div className="none"><p>아직 백업이 없습니다.</p></div>}
+    </>
+  );
+}
+
+const PANES = { env: Env, cat: Categories, bin: Trash, backup: Backup };
+
+export function Settings() {
+  const tab = useApp((a) => a.tab);
+  const last = useLast(tab) ?? 'env';
+  const cats = useApp((a) => a.categories.length), bin = useApp((a) => a.trash.length);
+  const nav = useThumb('[aria-current=page]');
+  const pane = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!tab) return;
+    pane.current!.scrollTop = 0;
+    animate(pane.current, [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 280 });
+  }, [tab]);
+  const close = () => useApp.setState({ tab: null });
+  const Pane = PANES[last];
+  const item = (t: Tab, name: string, n?: number) => (
+    <button aria-current={last === t ? 'page' : undefined} onClick={() => useApp.setState({ tab: t })}>{name}{n != null && <small>{n}</small>}</button>
+  );
+  return (
+    <Modal open={!!tab} label="설정" className="wide" onClose={close}>
+      <div className="dh2"><h2>설정</h2><button className="ib" aria-label="닫기" onClick={close}><Icon name="x" /></button></div>
+      <div className="db">
+        <nav className="nav" aria-label="설정 메뉴" ref={nav}>
+          <i className="th" />
+          {item('env', '환경설정')}
+          <h3>사용자 설정</h3>
+          {item('cat', '카테고리', cats)}
+          {item('bin', '삭제된 일정', bin)}
+          {item('backup', '백업')}
+        </nav>
+        <div className="pane" ref={pane}><Pane /></div>
+      </div>
+    </Modal>
+  );
+}

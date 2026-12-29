@@ -1,0 +1,122 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { on, PALETTE } from '../lib/color';
+import { animate, SPRING } from '../motion';
+
+const PATHS = {
+  left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', menu: 'M4 7h16M4 12h16M4 17h16',
+  set: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2',
+  pin: 'M12 21s6-6 6-11a6 6 0 0 0-12 0c0 5 6 11 6 11zM12 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', repeat: 'M5 11a6 6 0 0 1 6-5h7l-3-3M19 13a6 6 0 0 1-6 5H6l3 3',
+  dots: 'M6 12h.01M12 12h.01M18 12h.01', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5', up: 'M6 14l6-6 6 6', down: 'M6 10l6 6 6-6',
+};
+export const Icon = ({ name, size = 20 }: { name: keyof typeof PATHS; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === 'dots' ? 3 : 1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={PATHS[name]} />
+  </svg>
+);
+
+/** 선택 표시가 이전 위치에서 미끄러져 온다. `selector`에 맞는 자식이 선택된 항목이다. */
+export function useThumb(selector: string) {
+  const box = useRef<HTMLDivElement>(null);
+  const was = useRef<Record<string, string>>(undefined);
+  useLayoutEffect(() => {
+    const target = box.current?.querySelector<HTMLElement>(selector);
+    const thumb = box.current?.querySelector<HTMLElement>('.th');
+    if (!target || !thumb) return;
+    const place = (slide: boolean) => {
+      const now = { left: `${target.offsetLeft}px`, top: `${target.offsetTop}px`, width: `${target.offsetWidth}px`, height: `${target.offsetHeight}px` };
+      const old = was.current;
+      Object.assign(thumb.style, now);
+      if (slide && old && (old.left !== now.left || old.top !== now.top)) animate(thumb, [old, now], { duration: 340, easing: 'cubic-bezier(.3,1.2,.4,1)' });
+      was.current = now;
+    };
+    place(true);
+    // 글꼴을 읽거나 창 크기가 바뀌면 자리만 맞춘다
+    const watch = new ResizeObserver(() => place(false));
+    watch.observe(target);
+    return () => watch.disconnect();
+  });
+  return box;
+}
+
+export function Seg<T extends string | number | boolean>({ label, value, options, onPick }: {
+  label: string; value: T; options: [T, string][]; onPick: (v: T, e: React.MouseEvent) => void;
+}) {
+  const box = useThumb('[aria-pressed=true]');
+  return (
+    <div className="seg" role="group" aria-label={label} ref={box}>
+      <i className="th" />
+      {options.map(([v, name]) => (
+        <button key={String(v)} type="button" aria-pressed={v === value} onClick={(e) => onPick(v, e)}>{name}</button>
+      ))}
+    </div>
+  );
+}
+
+export function Colors({ value, onPick }: { value: string; onPick: (c: string) => void }) {
+  // 색 고르기 창에서 끄는 동안 계속 불리므로 멈춘 뒤에 한 번만 반영한다
+  const wait = useRef(0);
+  return (
+    <div className="sw">
+      {PALETTE.map((c) => (
+        <button key={c} type="button" aria-label={`색 ${c}`} aria-pressed={c === value} style={{ '--c': c, '--on': on(c) } as React.CSSProperties} onClick={() => onPick(c)} />
+      ))}
+      <label title="직접 고르기">
+        <input type="color" aria-label="색 직접 고르기" key={value} defaultValue={value} onChange={(e) => {
+          const c = e.target.value;
+          clearTimeout(wait.current);
+          wait.current = window.setTimeout(() => onPick(c), 250);
+        }} />
+      </label>
+    </div>
+  );
+}
+
+/** 닫힌 뒤에도 사라지는 동안 마지막 내용을 보여준다. */
+export function useLast<T>(value: T | null): T | null {
+  const last = useRef(value);
+  if (value !== null) last.current = value;
+  return last.current;
+}
+
+export function Modal({ open, label, className, onClose, children }: {
+  open: boolean; label: string; className?: string; onClose: () => void; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const press = useRef(false);
+  useLayoutEffect(() => {
+    const d = ref.current!;
+    if (open && !d.open) d.showModal();
+    else if (!open && d.open) d.close();
+  }, [open]);
+  const outside = (e: React.PointerEvent | React.MouseEvent) => {
+    const r = ref.current!.getBoundingClientRect();
+    return e.target === ref.current && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  return (
+    <dialog ref={ref} aria-label={label} className={className} onCancel={(e) => { e.preventDefault(); onClose(); }}
+      // 크롬은 Esc를 두 번 누르면 cancel 없이 닫는다
+      onClose={() => open && onClose()}
+      onPointerDown={(e) => (press.current = outside(e))} onClick={(e) => press.current && outside(e) && onClose()}>
+      {children}
+    </dialog>
+  );
+}
+
+/** 되돌릴 수 없는 일은 한 번 더 눌러야 실행된다. */
+export function Sure({ children, confirm, onSure, className = 'btn', label }: {
+  children: ReactNode; confirm: string; onSure: () => void; className?: string; label?: string;
+}) {
+  const [armed, arm] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!armed) return;
+    animate(ref.current, [{ scale: 0.9 }, { scale: 1 }], { duration: 340, easing: SPRING });
+    const t = setTimeout(() => arm(false), 3500);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return (
+    <button ref={ref} type="button" className={armed ? 'btn k' : className} aria-label={armed ? undefined : label} onClick={() => (armed ? (arm(false), onSure()) : arm(true))}>
+      {armed ? confirm : children}
+    </button>
+  );
+}

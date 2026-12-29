@@ -1,0 +1,444 @@
+//! 일정, 카테고리, 휴지통을 읽고 바꾼다.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use chrono::{Local, NaiveDate};
+use rusqlite::{params, Connection, Transaction};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    db, repeat, Category, Error, Event, EventInput, Occurrence, Result, Scope, Settings, TrashItem,
+    BASE_CATEGORY,
+};
+
+const TRASH_DAYS: i64 = 7;
+const DAY: i64 = 24 * 60 * 60;
+
+pub struct Store {
+    pub(crate) db: Connection,
+    pub(crate) dir: PathBuf,
+    /// 이름을 고치는 동안처럼 이어지는 변경을 한 번에 되돌리기 위한 표시
+    last_edit: Option<String>,
+}
+
+/// 휴지통에 넣은 내용
+#[derive(Serialize, Deserialize)]
+struct Payload {
+    event: Event,
+    exdates: Vec<NaiveDate>,
+    /// 반복 일정에서 하나만 바꿔 떼어낸 일정들. 원래 일정과 함께 지우고 되살린다.
+    detached: Vec<Event>,
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn missing() -> Error {
+    Error::invalid("일정을 찾을 수 없습니다. 이미 바뀌었거나 삭제되었습니다")
+}
+
+impl Store {
+    pub fn open(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let db = Connection::open(dir.join("calendar.db"))?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        let mut store = Self { db, dir: dir.to_owned(), last_edit: None };
+        store.prepare()?;
+        Ok(store)
+    }
+
+    /// 파일을 열었거나 백업으로 바꾼 뒤에 필요한 준비
+    pub(crate) fn prepare(&mut self) -> Result<()> {
+        db::migrate(&mut self.db)?;
+        self.db.pragma_update(None, "foreign_keys", true)?;
+        self.last_edit = None;
+        db::track_undo(&self.db)
+    }
+
+    /// 변경 하나를 실행한다. 실패하면 아무것도 바뀌지 않고, 성공하면 한 번에 되돌릴 수 있다.
+    fn change<T>(&mut self, edit: Option<String>, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+        let same = edit.is_some() && edit == self.last_edit;
+        let tx = self.db.transaction()?;
+        db::begin_step(&tx, same)?;
+        let out = f(&tx)?;
+        db::end_step(&tx)?;
+        tx.commit()?;
+        self.last_edit = edit;
+        Ok(out)
+    }
+
+    pub fn undo(&mut self) -> Result<bool> {
+        self.last_edit = None;
+        let tx = self.db.transaction()?;
+        tx.pragma_update(None, "defer_foreign_keys", true)?;
+        let done = db::undo(&tx)?;
+        tx.commit()?;
+        Ok(done)
+    }
+
+    // ---------- 읽기 ----------
+
+    /// `from`부터 `to` 전날까지 보이는 일정
+    pub fn occurrences(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<Occurrence>> {
+        let (from, to) = (from.and_time(Default::default()), to.and_time(Default::default()));
+        let found = db::events(
+            &self.db,
+            "start < ?2 AND (rrule IS NOT NULL OR end > ?1)",
+            [crate::wall::text(&from), crate::wall::text(&to)],
+        )?;
+        let mut out = Vec::new();
+        for e in found {
+            let skip = if e.input.rrule.is_some() { db::exdates(&self.db, &e.id)? } else { vec![] };
+            for s in repeat::starts(&e, from, to)? {
+                if !skip.contains(&s.date()) {
+                    out.push(occurrence(&e, s.date()));
+                }
+            }
+        }
+        out.sort_by(|a, b| {
+            (a.input.start, b.input.end, &a.id).cmp(&(b.input.start, a.input.end, &b.id))
+        });
+        Ok(out)
+    }
+
+    pub fn categories(&self) -> Result<Vec<Category>> {
+        db::categories(&self.db)
+    }
+
+    /// 카테고리별 일정 수. 반복 일정은 하나로 센다.
+    pub fn counts(&self) -> Result<HashMap<String, i64>> {
+        let found = self
+            .db
+            .prepare("SELECT category_id, count(*) FROM events GROUP BY 1")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(found)
+    }
+
+    // ---------- 일정 ----------
+
+    pub fn create_event(&mut self, mut input: EventInput) -> Result<String> {
+        input.check()?;
+        repeat::normalize(&mut input)?;
+        let e = Event {
+            id: new_id(),
+            tzid: iana_time_zone::get_timezone().unwrap_or_else(|_| "Asia/Seoul".into()),
+            series_id: None,
+            original_date: None,
+            input,
+        };
+        self.change(None, |tx| db::put(tx, &e))?;
+        Ok(e.id)
+    }
+
+    /// `date`에 시작하는 회차를 `input`으로 바꾼다. 반복 일정이 아니면 범위는 상관없다.
+    pub fn update_event(&mut self, id: &str, date: NaiveDate, scope: Scope, mut input: EventInput) -> Result<()> {
+        self.change(None, |tx| {
+            let old = db::find(tx, id)?.ok_or_else(missing)?;
+            let scope = effective(&old, date, scope);
+            if scope == Scope::One {
+                input.rrule = None;
+                input.repeat_until = None;
+            }
+            input.check()?;
+            match scope {
+                Scope::One => {
+                    db::add_exdate(tx, id, date)?;
+                    db::put(tx, &Event {
+                        id: new_id(),
+                        tzid: old.tzid.clone(),
+                        series_id: Some(old.id.clone()),
+                        original_date: Some(date),
+                        input,
+                    })
+                }
+                Scope::Next => {
+                    let shift = repeat::days(input.start.date() - date);
+                    repeat::normalize(&mut input)?;
+                    let new = Event { id: new_id(), series_id: None, original_date: None, input, ..old.clone() };
+                    db::put(tx, &new)?;
+                    // 이후에 건너뛴 날짜와 따로 바꾼 일정은 새 일정이 이어받는다
+                    tx.execute(
+                        "UPDATE exdates SET event_id = ?1, date = date(date, ?4 || ' days') WHERE event_id = ?2 AND date >= ?3",
+                        params![new.id, id, date.to_string(), shift],
+                    )?;
+                    tx.execute(
+                        "UPDATE events SET series_id = ?1, original_date = date(original_date, ?4 || ' days') WHERE series_id = ?2 AND original_date >= ?3",
+                        params![new.id, id, date.to_string(), shift],
+                    )?;
+                    end_before(tx, old, date)
+                }
+                Scope::All => {
+                    // 화면에서 바꾼 것은 한 회차이므로, 옮긴 만큼 첫 회차를 옮긴다
+                    let moved = input.start - repeat::at(&old, date).start;
+                    let length = input.end - input.start;
+                    // 반복을 없앨 때는 지금 보고 있는 회차만 남긴다
+                    if old.input.rrule.is_some() && input.rrule.is_some() {
+                        input.start = old.input.start + moved;
+                        input.end = input.start + length;
+                    }
+                    let shift = repeat::days(input.start.date() - old.input.start.date());
+                    repeat::normalize(&mut input)?;
+                    if shift != 0 {
+                        // 날짜 순서대로 옮기면 중복 제약에 걸릴 수 있어 한 번 비웠다가 다시 넣는다
+                        let skipped = db::exdates(tx, id)?;
+                        tx.execute("DELETE FROM exdates WHERE event_id = ?1", [id])?;
+                        for d in skipped {
+                            db::add_exdate(tx, id, d + chrono::Duration::days(shift))?;
+                        }
+                        tx.execute(
+                            "UPDATE events SET original_date = date(original_date, ?2 || ' days') WHERE series_id = ?1",
+                            params![id, shift],
+                        )?;
+                    }
+                    db::put(tx, &Event { input, ..old })
+                }
+            }
+        })
+    }
+
+    /// 일정을 휴지통으로 옮기고 휴지통 항목의 ID를 돌려준다.
+    pub fn delete_event(&mut self, id: &str, date: NaiveDate, scope: Scope) -> Result<String> {
+        let trash_id = new_id();
+        self.change(None, |tx| {
+            let event = db::find(tx, id)?.ok_or_else(missing)?;
+            let scope = effective(&event, date, scope);
+            let detached = match scope {
+                Scope::One => vec![],
+                Scope::Next => db::events(tx, "series_id = ?1 AND original_date >= ?2", [id, &date.to_string()])?,
+                Scope::All => db::events(tx, "series_id = ?1", [id])?,
+            };
+            for d in &detached {
+                tx.execute("DELETE FROM events WHERE id = ?1", [&d.id])?;
+            }
+            let payload = Payload { exdates: db::exdates(tx, id)?, detached, event: event.clone() };
+            tx.execute(
+                "INSERT INTO trash VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    trash_id,
+                    serde_json::to_string(&scope)?,
+                    date.to_string(),
+                    serde_json::to_string(&payload)?,
+                    Local::now().timestamp()
+                ],
+            )?;
+            match scope {
+                Scope::One => db::add_exdate(tx, id, date),
+                Scope::Next => end_before(tx, event, date),
+                Scope::All => {
+                    tx.execute("DELETE FROM events WHERE id = ?1", [id])?;
+                    Ok(())
+                }
+            }
+        })?;
+        Ok(trash_id)
+    }
+
+    // ---------- 휴지통 ----------
+
+    pub fn trash(&self) -> Result<Vec<TrashItem>> {
+        let now = Local::now().timestamp();
+        let rows: Vec<(String, String, Option<NaiveDate>, String, i64)> = self
+            .db
+            .prepare("SELECT id, scope, date, payload, deleted_at FROM trash ORDER BY deleted_at DESC, rowid DESC")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, db::date(r, 2)?, r.get(3)?, r.get(4)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        rows.into_iter()
+            .filter(|r| r.4 + TRASH_DAYS * DAY > now)
+            .map(|(id, scope, date, payload, at)| {
+                let p: Payload = serde_json::from_str(&payload)?;
+                Ok(TrashItem {
+                    id,
+                    scope: serde_json::from_str(&scope)?,
+                    days_left: (at + TRASH_DAYS * DAY - now + DAY - 1) / DAY,
+                    event: occurrence(&p.event, date.expect("NOT NULL")),
+                })
+            })
+            .collect()
+    }
+
+    pub fn restore_event(&mut self, trash_id: &str) -> Result<()> {
+        self.change(None, |tx| {
+            let (scope, date, payload): (String, Option<NaiveDate>, String) = tx
+                .query_row("SELECT scope, date, payload FROM trash WHERE id = ?1", [trash_id], |r| {
+                    Ok((r.get(0)?, db::date(r, 1)?, r.get(2)?))
+                })
+                .map_err(|_| Error::invalid("휴지통에 없는 일정입니다"))?;
+            let (scope, date): (Scope, _) = (serde_json::from_str(&scope)?, date.expect("NOT NULL"));
+            let Payload { mut event, exdates, detached } = serde_json::from_str(&payload)?;
+            let known = db::categories(tx)?;
+            let usable = |id: &str| known.iter().any(|c| c.id == id);
+            let fix = |e: &mut Event| {
+                if !usable(&e.input.category_id) {
+                    e.input.category_id = BASE_CATEGORY.into();
+                }
+            };
+            fix(&mut event);
+            let now = db::find(tx, &event.id)?;
+            // 되살릴 회차들이 속할 일정
+            let owner = match (scope, now) {
+                (Scope::One, Some(_)) => {
+                    tx.execute(
+                        "DELETE FROM exdates WHERE event_id = ?1 AND date = ?2",
+                        params![event.id, date.to_string()],
+                    )?;
+                    event.id
+                }
+                (Scope::Next, Some(mut now)) if now.input.repeat_until == date.pred_opt() => {
+                    now.input.repeat_until = event.input.repeat_until;
+                    db::put(tx, &now)?;
+                    event.id
+                }
+                (Scope::All, None) => {
+                    if let Some(s) = &event.series_id {
+                        if db::find(tx, s)?.is_none() {
+                            event.series_id = None;
+                        }
+                    }
+                    db::put(tx, &event)?;
+                    for d in exdates {
+                        db::add_exdate(tx, &event.id, d)?;
+                    }
+                    event.id
+                }
+                // 그사이 원래 일정이 없어졌거나 바뀌었으면 새 일정으로 되살린다
+                (scope, _) => {
+                    let mut input = repeat::at(&event, date);
+                    if scope == Scope::One {
+                        input.rrule = None;
+                        input.repeat_until = None;
+                    }
+                    let id = new_id();
+                    db::put(tx, &Event { id: id.clone(), series_id: None, original_date: None, input, tzid: event.tzid })?;
+                    for d in exdates.into_iter().filter(|d| scope != Scope::One && *d >= date) {
+                        db::add_exdate(tx, &id, d)?;
+                    }
+                    id
+                }
+            };
+            for mut d in detached {
+                fix(&mut d);
+                d.series_id = Some(owner.clone());
+                db::put(tx, &d)?;
+            }
+            tx.execute("DELETE FROM trash WHERE id = ?1", [trash_id])?;
+            Ok(())
+        })
+    }
+
+    /// 완전히 지운다. 되돌리기 기록에도 내용이 남지 않게 함께 비운다.
+    pub fn purge(&mut self, ids: &[String]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM trash WHERE id = ?1", [id])?;
+        }
+        db::forget_undo(&tx)?;
+        tx.commit()?;
+        self.last_edit = None;
+        Ok(())
+    }
+
+    fn purge_expired(&mut self) -> Result<()> {
+        let limit = Local::now().timestamp() - TRASH_DAYS * DAY;
+        self.db.execute("DELETE FROM trash WHERE deleted_at <= ?1", [limit])?;
+        Ok(())
+    }
+
+    // ---------- 카테고리 ----------
+
+    pub fn add_category(&mut self, name: &str, color: &str) -> Result<String> {
+        let c = Category { id: new_id(), name: name.trim().into(), color: color.into(), visible: true };
+        c.check()?;
+        self.change(None, |tx| {
+            tx.execute(
+                "INSERT INTO categories(id, name, color, sort) SELECT ?1, ?2, ?3, max(sort) + 1 FROM categories",
+                [&c.id, &c.name, &c.color],
+            )?;
+            Ok(())
+        })?;
+        Ok(c.id)
+    }
+
+    pub fn set_category(&mut self, c: &Category) -> Result<()> {
+        c.check()?;
+        let sql = "UPDATE categories SET name = ?2, color = ?3, visible = ?4 WHERE id = ?1";
+        let old = self.categories()?.into_iter().find(|o| o.id == c.id);
+        let args = params![c.id, c.name.trim(), c.color, c.visible];
+        // 보이기/숨기기는 내용 변경이 아니므로 되돌리기에 넣지 않는다
+        if old.is_some_and(|o| Category { visible: c.visible, ..o } == *c) {
+            self.db.execute(sql, args)?;
+            return Ok(());
+        }
+        self.change(Some(format!("category:{}", c.id)), |tx| {
+            tx.execute(sql, args)?;
+            Ok(())
+        })
+    }
+
+    /// 목록에서 `by`칸 옮긴다. 음수면 위로 간다.
+    pub fn move_category(&mut self, id: &str, by: isize) -> Result<()> {
+        self.change(None, |tx| {
+            let mut ids: Vec<_> = db::categories(tx)?.into_iter().map(|c| c.id).collect();
+            let from = ids.iter().position(|i| i == id).ok_or_else(|| Error::invalid("없는 카테고리입니다"))?;
+            let to = from.saturating_add_signed(by).min(ids.len() - 1);
+            let moved = ids.remove(from);
+            ids.insert(to, moved);
+            for (sort, id) in ids.iter().enumerate() {
+                tx.execute("UPDATE categories SET sort = ?2 WHERE id = ?1 AND sort <> ?2", params![id, sort as i64])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete_category(&mut self, id: &str) -> Result<()> {
+        if id == BASE_CATEGORY {
+            return Err(Error::invalid("기본 카테고리는 지울 수 없습니다"));
+        }
+        self.change(None, |tx| {
+            tx.execute("UPDATE events SET category_id = ?2 WHERE category_id = ?1", [id, BASE_CATEGORY])?;
+            tx.execute("DELETE FROM categories WHERE id = ?1", [id])?;
+            Ok(())
+        })
+    }
+
+    // ---------- 설정 ----------
+
+    pub fn settings(&self) -> Result<Settings> {
+        let saved = db::meta(&self.db, "settings")?;
+        // 읽을 수 없는 설정 때문에 앱이 열리지 않는 일은 없어야 한다
+        Ok(saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+    }
+
+    pub fn set_settings(&mut self, s: &Settings) -> Result<()> {
+        s.check()?;
+        db::set_meta(&self.db, "settings", &serde_json::to_string(s)?)
+    }
+
+    /// 앱을 켤 때와 그 뒤로 이따금 실행한다.
+    pub fn housekeeping(&mut self) -> Result<()> {
+        self.purge_expired()?;
+        self.backup_daily()
+    }
+}
+
+fn occurrence(e: &Event, date: NaiveDate) -> Occurrence {
+    Occurrence { id: e.id.clone(), date, input: repeat::at(e, date) }
+}
+
+/// 반복이 아니면 전체, 첫 회차부터 이후 모두면 전체와 같다.
+fn effective(e: &Event, date: NaiveDate, scope: Scope) -> Scope {
+    match scope {
+        _ if e.input.rrule.is_none() => Scope::All,
+        Scope::Next if date <= e.input.start.date() => Scope::All,
+        s => s,
+    }
+}
+
+fn end_before(tx: &Transaction, mut e: Event, date: NaiveDate) -> Result<()> {
+    e.input.repeat_until = date.pred_opt();
+    db::put(tx, &e)
+}

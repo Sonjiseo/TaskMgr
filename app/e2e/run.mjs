@@ -1,0 +1,337 @@
+// 실제 저장소(dev_server)를 연결한 화면을 브라우저로 시험한다.
+// 준비: cargo build --example dev_server, playwright가 설치된 환경
+// 사용: npm run e2e [-- 이름 일부] [--shots 폴더]
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const args = process.argv.slice(2);
+const at = args.indexOf('--shots');
+const shots = at >= 0 ? args.splice(at, 2)[1] : null;
+const only = args[0];
+
+const server = spawn('npx', ['vite'], { stdio: 'ignore', detached: true });
+const dir = mkdtempSync(join(tmpdir(), 'team-calendar-e2e-'));
+const browser = await chromium.launch();
+const wait = async (url) => {
+  for (let i = 0; i < 100; i++) {
+    try { await fetch(url); return; } catch { await new Promise((r) => setTimeout(r, 100)); }
+  }
+  throw new Error(`${url} 응답 없음`);
+};
+await wait('http://localhost:1420');
+
+let failed = 0, port = 1500;
+const tests = [];
+const test = (name, run, view = { width: 1360, height: 860 }) => tests.push({ name, run, view });
+
+async function one({ name, run, view }) {
+  const p = ++port;
+  const api = spawn('src-tauri/target/debug/examples/dev_server', [join(dir, String(p)), String(p)], { stdio: 'ignore' });
+  const url = `http://127.0.0.1:${p}`;
+  const errors = [];
+  let page;
+  try {
+    await wait(url);
+    const call = async (body) => {
+      const r = await fetch(url, { method: 'POST', body: JSON.stringify(body) });
+      const out = await r.json();
+      if (!r.ok) throw new Error(out);
+      return out;
+    };
+    const context = await browser.newContext({ viewport: view, timezoneId: 'Asia/Seoul', locale: 'ko-KR' });
+    page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    // 2027-01-06 수요일 10시로 고정하고 시간은 흐르게 둔다
+    await page.clock.install({ time: new Date('2027-01-06T10:00:00+09:00') });
+    await page.route('http://127.0.0.1:1421/**', async (r) => {
+      const res = await fetch(url, { method: 'POST', body: r.request().postData() });
+      await r.fulfill({ status: res.status, body: await res.text(), headers: { 'access-control-allow-origin': '*' } });
+    });
+    const add = (title, start, end, more = {}) =>
+      call({ cmd: 'create_event', event: { category_id: 'meet', title, start: `2027-01-${start}`, end: `2027-01-${end}`, ...more } });
+    const events = async (from = '2027-01-01', to = '2027-02-01') =>
+      (await call({ cmd: 'load', from, to })).events.map((e) => `${e.start.slice(5)}~${e.end.slice(5)} ${e.title}`);
+    const until = async (check) => {
+      let last;
+      for (let i = 0; i < 40; i++) {
+        try { return await check(); } catch (e) { last = e; await new Promise((r) => setTimeout(r, 50)); }
+      }
+      throw last;
+    };
+    const same = (want, ...range) => until(async () => assert.deepEqual(await events(...range), want));
+    const open = async () => { await page.goto('http://localhost:1420'); await page.waitForSelector('#cal'); await page.waitForTimeout(500); };
+    /** 시간표에서 날짜와 시각의 화면 좌표 */
+    const spot = (day, hour) => page.evaluate(([day, hour]) => {
+      const r = document.querySelector(`[data-col="${day}"]`).getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + (r.height / 24) * hour };
+    }, [day, hour]);
+    const drag = async (a, b, hold) => {
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 4 });
+      await page.mouse.move(b.x, b.y, { steps: 4 });
+      if (hold) await hold();
+      await page.mouse.up();
+    };
+    const center = async (sel) => { const r = await page.locator(sel).first().boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, bottom: r.y + r.height, top: r.y }; };
+    const shot = async (n) => { if (shots) { await page.waitForTimeout(450); await page.screenshot({ path: join(shots, `${n}.png`) }); } };
+    await run({ page, call, add, events, same, open, spot, drag, center, shot, until });
+    assert.deepEqual(errors, []);
+    console.log(`통과  ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`실패  ${name}\n      ${String(e.message).split('\n').slice(0, 12).join('\n      ')}${errors.length ? `\n      화면 오류: ${errors[0].slice(0, 300)}` : ''}`);
+    if (shots) await page?.screenshot({ path: join(shots, `실패-${name}.png`) }).catch(() => {});
+  } finally {
+    await page?.context().close();
+    api.kill();
+  }
+}
+
+test('빈 시간을 끌어 만들고 되돌린다', async ({ page, open, spot, drag, same, shot }) => {
+  await open();
+  await drag(await spot('2027-01-07', 13), await spot('2027-01-07', 14.5));
+  await page.waitForSelector('.ghost.hold');
+  await page.keyboard.type('설계 검토');
+  await page.click('.chips >> text=마감');
+  await shot('new');
+  await page.click('.pop >> text=저장');
+  await same(['01-07T13:00~01-07T14:30 설계 검토']);
+  await page.waitForSelector('[data-d="2027-01-07"][data-k]');
+  assert.equal(await page.locator('.ghost').count(), 0);
+  await page.keyboard.press('Control+z');
+  await same([]);
+});
+
+test('옮기고 길이를 바꾼다', async ({ page, open, add, spot, drag, center, same, shot }) => {
+  await add('옮길 일정', '05T10:00', '05T11:00');
+  await open();
+  const a = await center('.ev[data-k]'), b = await spot('2027-01-08', 14);
+  await drag(a, { x: b.x, y: b.y + (a.y - (await spot('2027-01-05', 10)).y) }, () => shot('drag'));
+  await same(['01-08T14:00~01-08T15:00 옮길 일정']);
+  await page.waitForTimeout(500);
+  const r = await center('.ev[data-k]');
+  await drag({ x: r.x, y: r.bottom - 4 }, await spot('2027-01-08', 16));
+  await same(['01-08T14:00~01-08T16:00 옮길 일정']);
+  // 끄는 도중 Esc를 누르면 그대로 둔다
+  const m = await center('.ev[data-k]'), t = await spot('2027-01-05', 12);
+  await page.mouse.move(m.x, m.y); await page.mouse.down(); await page.mouse.move(t.x, t.y, { steps: 5 });
+  await page.keyboard.press('Escape'); await page.mouse.up(); await page.waitForTimeout(200);
+  await same(['01-08T14:00~01-08T16:00 옮길 일정']);
+  assert.equal(await page.locator('.pop:not([hidden])').count(), 0);
+});
+
+test('자정을 넘는 일정을 옮긴다', async ({ page, open, add, drag, same, spot }) => {
+  await add('야간 작업', '05T22:00', '06T02:00');
+  await open();
+  assert.equal(await page.locator('.ev[data-k]').count(), 2);
+  await page.evaluate(() => (document.querySelector('#cal').scrollTop = 0));
+  const a = await spot('2027-01-06', 1.1), b = await spot('2027-01-07', 2.1);
+  await drag(a, b);
+  await same(['01-06T23:00~01-07T03:00 야간 작업']);
+});
+
+test('반복 일정: 하루만, 이후 모두, 전체', async ({ page, open, add, same, shot, until }) => {
+  await add('주간 회의', '04T10:00', '04T11:00', { rrule: 'FREQ=WEEKLY', location: '3층 회의실' });
+  await open();
+  await page.click('.ev[data-k]');
+  await shot('show');
+  await page.click('.pop >> text=편집');
+  await page.fill('.sheet [aria-label="일정 제목"]', '바뀐 회의');
+  await shot('editor');
+  await page.click('.sheet >> text=저장');
+  await page.waitForTimeout(300);
+  await shot('scope');
+  await page.click('text=이 일정만');
+  await same(['01-04T10:00~01-04T11:00 바뀐 회의', '01-11T10:00~01-11T11:00 주간 회의', '01-18T10:00~01-18T11:00 주간 회의', '01-25T10:00~01-25T11:00 주간 회의']);
+  await page.waitForTimeout(400);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(600);
+  await page.click('.ev[data-k]');
+  await page.click('.pop >> text=삭제');
+  await page.waitForTimeout(400);
+  await page.click('text=이 일정과 이후 모두');
+  await same(['01-04T10:00~01-04T11:00 바뀐 회의']);
+  await page.click('#snack >> text=되돌리기');
+  await until(async () => assert.equal(await page.locator('.ev[data-k]').count(), 1));
+});
+
+test('편집 화면: 검사, 종일, 반복 종료일, 저장 전 확인', async ({ page, open, same }) => {
+  await open();
+  await page.keyboard.press('n');
+  await page.click('.pop >> text=자세히');
+  await page.waitForTimeout(450);
+  await page.fill('.sheet [aria-label="일정 제목"]', '교육');
+  await page.fill('[aria-label="종료 시각"]', '01:00');
+  await page.click('.sheet .btn.k');
+  assert.match(await page.innerText('.err'), /늦어야/);
+  await page.check('.sheet .ck');
+  await page.fill('#ed-end', '2027-01-07');
+  await page.selectOption('#ed-rule', 'FREQ=WEEKLY');
+  await page.fill('[aria-label^="반복 종료일"]', '2027-01-13');
+  await page.fill('#ed-body', '첫 줄\n둘째 줄');
+  await page.keyboard.press('Escape');
+  await page.click('text=계속 편집');
+  await page.click('.sheet .btn.k');
+  await same(['01-06T00:00~01-08T00:00 교육', '01-13T00:00~01-15T00:00 교육']);
+});
+
+test('시작을 옮기면 종료도 따라간다', async ({ page, open, add, same }) => {
+  await add('긴 회의', '05T22:00', '06T01:00');
+  await open();
+  await page.click('.ev[data-k]');
+  await page.click('.pop >> text=편집');
+  await page.waitForTimeout(450);
+  await page.fill('#ed-start', '2027-01-07');
+  await page.fill('[aria-label="시작 시각"]', '09:15');
+  await page.click('.sheet .btn.k');
+  await same(['01-07T09:15~01-07T12:15 긴 회의']);
+});
+
+test('월 보기: 여러 날 띠, 더 보기, 옮기기', async ({ page, open, add, drag, center, same, shot }) => {
+  await add('출장', '07T00:00', '13T00:00', { all_day: true, category_id: 'due' });
+  for (let i = 0; i < 7; i++) await add(`일정 ${i}`, `20T${10 + i}:00`, `20T${11 + i}:00`, { category_id: ['base', 'todo', 'meet'][i % 3] });
+  await add('점심', '14T12:00', '14T13:00');
+  await open();
+  await page.keyboard.press('m');
+  await page.waitForTimeout(600);
+  assert.equal(await page.locator('.chip:has-text("출장")').count(), 2);
+  assert.match(await page.innerText('.more'), /\d개 더/);
+  await shot('month');
+  await drag(await center('.chip:has-text("점심")'), await center('[data-cell="2027-01-22"]'), () => shot('month-drag'));
+  // 띠의 뒷부분을 잡고 하루 옮기면 전체가 하루 옮겨진다
+  await page.waitForTimeout(600);
+  await drag(await center('.chip:has-text("출장") >> nth=1'), { x: (await center('[data-cell="2027-01-13"]')).x, y: (await center('[data-cell="2027-01-13"]')).y });
+  await same(['01-22T12:00~01-22T13:00 점심'], '2027-01-22', '2027-01-23');
+  await page.click('.more');
+  await page.waitForTimeout(500);
+  assert.match(await page.innerText('#title'), /20일/);
+  await shot('day');
+});
+
+test('휴지통: 복원과 바로 삭제', async ({ page, open, add, same, call, until, shot }) => {
+  for (const t of ['하나', '둘']) {
+    const id = await add(t, '05T10:00', '05T11:00');
+    await call({ cmd: 'delete_event', id, date: '2027-01-05', scope: 'all' });
+  }
+  await open();
+  await page.click('text=삭제된 일정 2개');
+  await page.waitForTimeout(450);
+  await shot('trash');
+  await page.click('[aria-label="하나 복원"]');
+  await same(['01-05T10:00~01-05T11:00 하나']);
+  await page.waitForTimeout(300);
+  await page.click('[aria-label="둘 바로 삭제"]');
+  await page.click('text=되돌릴 수 없음, 삭제');
+  await until(async () => assert.equal((await call({ cmd: 'load', from: '2027-01-01', to: '2027-01-02' })).trash.length, 0));
+  await page.waitForSelector('text=삭제된 일정이 없습니다');
+});
+
+test('카테고리: 추가, 이름, 색, 순서, 삭제, 숨기기', async ({ page, open, add, call, until, shot }) => {
+  await add('회의 일정', '05T10:00', '05T11:00');
+  await open();
+  const names = async () => (await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).categories.map((c) => c.name).join();
+  await page.click('[aria-label="카테고리 추가"]');
+  await page.waitForSelector('#cat-name');
+  await page.waitForTimeout(400);
+  await page.keyboard.type('외근');
+  await until(async () => assert.equal(await names(), '기본,할 일,마감,회의,외근'));
+  await page.click('.dt [aria-label="색 #c73a8c"]');
+  await page.click('[aria-label="위로"]');
+  await until(async () => assert.equal(await names(), '기본,할 일,마감,외근,회의'));
+  await shot('categories');
+  await page.click('.ls >> text=회의');
+  await page.click('text=카테고리 삭제');
+  await until(async () => assert.equal(await names(), '기본,할 일,마감,외근'));
+  await page.click('#snack >> text=되돌리기');
+  await until(async () => assert.equal(await names(), '기본,할 일,마감,외근,회의'));
+  await page.click('.wide [aria-label="닫기"]');
+  await page.waitForTimeout(400);
+  await page.uncheck('.row:has-text("회의") .ck');
+  await until(async () => assert.equal(await page.locator('.ev[data-k]').count(), 0));
+});
+
+test('환경설정이 저장되고 다시 열어도 유지된다', async ({ page, open, add, call, until, shot }) => {
+  await add('회의 일정', '05T10:00', '05T11:00');
+  await add('교육', '07T00:00', '09T00:00', { all_day: true, category_id: 'todo' });
+  await open();
+  await shot('week');
+  await page.click('[aria-label="설정"]');
+  await page.waitForTimeout(450);
+  await shot('settings');
+  for (const t of ['다크', '채움', '촘촘', '일요일', '숨김', '최소']) await page.click(`.pane button:has(:text-is("${t}")), .pane .seg button:text-is("${t}")`);
+  await page.click('.pane [aria-label="색 #0c7d79"]');
+  await until(async () => {
+    const { settings: s } = await call({ cmd: 'load', from: '2027-01-01', to: '2027-01-02' });
+    assert.deepEqual([s.theme, s.shape, s.density, s.first_day, s.weekend, s.motion, s.accent], ['dark', 'solid', 'tight', 0, false, false, '#0c7d79']);
+  });
+  await shot('settings-dark');
+  await open();
+  assert.equal(await page.locator('[data-col]').count(), 5);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(17, 17, 18)');
+  await shot('week-dark');
+});
+
+test('백업하고 복원한다', async ({ page, open, add, same, shot }) => {
+  await add('먼저', '05T10:00', '05T11:00');
+  await open();
+  await page.click('[aria-label="설정"]');
+  await page.click('.nav >> text=백업');
+  await page.click('text=지금 백업');
+  await page.waitForSelector('text=백업했습니다');
+  await add('나중', '05T12:00', '05T13:00');
+  await shot('backup');
+  await page.click('.tr.bk:has-text("직접") .btn');
+  await page.click('text=지금 일정을 이 백업으로 바꾸기');
+  await same(['01-05T10:00~01-05T11:00 먼저']);
+});
+
+test('빠르게 넘겨도 순서대로 멈추고, 단축키와 목록이 된다', async ({ page, open, add, until, shot }) => {
+  await add('첫 일정', '08T10:00', '08T11:00');
+  await open();
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+  await until(async () => assert.equal(await page.locator('[data-col="2027-02-17"]').count(), 1));
+  await page.keyboard.press('t');
+  await until(async () => assert.equal(await page.locator('[data-col="2027-01-06"]').count(), 1));
+  await page.keyboard.press('l');
+  await page.waitForSelector('.lr:has-text("첫 일정")');
+  await shot('list');
+  await page.click('.mini [aria-label="1월 20일 (수)"]');
+  await page.waitForSelector('text=2주 동안 일정이 없습니다');
+});
+
+test('평일 반복을 끌면 그날만 옮긴다', async ({ page, open, add, drag, spot, same }) => {
+  await add('스탠드업', '04T10:00', '04T11:00', { rrule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', repeat_until: '2027-01-06' });
+  await open();
+  await drag(await spot('2027-01-05', 10.5), await spot('2027-01-07', 13.5));
+  await same(['01-04T10:00~01-04T11:00 스탠드업', '01-06T10:00~01-06T11:00 스탠드업', '01-07T13:00~01-07T14:00 스탠드업']);
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+});
+
+test('좁은 창', async ({ page, open, add, shot }) => {
+  await add('회의 일정', '06T10:00', '06T11:00');
+  await open();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await shot('small');
+  await page.click('[aria-label="캘린더 목록 열기"]');
+  await page.waitForTimeout(400);
+  await page.click('.mini [aria-label="1월 7일 (목)"]');
+  await page.waitForSelector('[data-col="2027-01-07"]');
+  await page.click('[aria-label="설정"]');
+  await page.waitForTimeout(400);
+  await shot('small-settings');
+}, { width: 480, height: 760 });
+
+const list = tests.filter((t) => !only || t.name.includes(only));
+await Promise.all([0, 1, 2, 3].map(async () => { while (list.length) await one(list.shift()); }));
+await browser.close();
+process.kill(-server.pid);
+rmSync(dir, { recursive: true, force: true });
+process.exit(failed ? 1 : 0);

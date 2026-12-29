@@ -1,0 +1,230 @@
+//! 스키마, 행 변환, 되돌리기 기록
+
+use rusqlite::{named_params, params, Connection, OptionalExtension, Row};
+
+use crate::{wall, Category, Error, Event, EventInput, Result};
+
+/// 다른 프로그램의 SQLite 파일을 백업으로 잘못 복원하지 않도록 구별하는 값
+pub const APP_ID: i32 = 0x5443_414c;
+
+/// 버전 순서대로 실행한다. 이미 배포한 항목은 고치지 말고 뒤에 추가한다.
+const MIGRATIONS: &[&str] = &["
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE categories(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL,
+  visible INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL);
+CREATE TABLE events(
+  id TEXT PRIMARY KEY,
+  category_id TEXT NOT NULL REFERENCES categories(id),
+  series_id TEXT REFERENCES events(id) ON DELETE SET NULL,
+  original_date TEXT,
+  title TEXT NOT NULL, location TEXT NOT NULL, body TEXT NOT NULL,
+  all_day INTEGER NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, tzid TEXT NOT NULL,
+  rrule TEXT, repeat_until TEXT);
+CREATE INDEX events_start ON events(start);
+CREATE INDEX events_series ON events(series_id);
+CREATE TABLE exdates(
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  date TEXT NOT NULL, UNIQUE(event_id, date));
+CREATE TABLE trash(
+  id TEXT PRIMARY KEY, scope TEXT NOT NULL, date TEXT NOT NULL,
+  payload TEXT NOT NULL, deleted_at INTEGER NOT NULL);
+INSERT INTO categories(id, name, color, sort) VALUES
+  ('base', '기본', '#1f6fe0', 0), ('todo', '할 일', '#2a8040', 1),
+  ('due', '마감', '#d92d20', 2), ('meet', '회의', '#7a4fd0', 3);
+"];
+
+pub fn version(db: &Connection) -> Result<usize> {
+    Ok(db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? as usize)
+}
+
+pub fn latest() -> usize {
+    MIGRATIONS.len()
+}
+
+pub fn migrate(db: &mut Connection) -> Result<()> {
+    let now = version(db)?;
+    if now > latest() {
+        return Err(Error::invalid(
+            "더 새로운 버전의 앱에서 만든 데이터입니다. 앱을 업데이트하세요",
+        ));
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(now) {
+        let tx = db.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", i as u32 + 1)?;
+        tx.pragma_update(None, "application_id", APP_ID)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+// ---------- 되돌리기 ----------
+
+const TRACKED: [&str; 4] = ["categories", "events", "exdates", "trash"];
+const KEEP_STEPS: i64 = 50;
+
+/// 변경을 되돌리는 SQL을 트리거가 임시 테이블에 적는다. 앱을 종료하면 사라진다.
+/// 참고: https://www.sqlite.org/undoredo.html
+pub fn track_undo(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS undo_state(step INTEGER NOT NULL, active INTEGER NOT NULL);
+         CREATE TEMP TABLE IF NOT EXISTS undo_log(seq INTEGER PRIMARY KEY, step INTEGER NOT NULL, sql TEXT NOT NULL);
+         DELETE FROM undo_state; DELETE FROM undo_log; INSERT INTO undo_state VALUES (0, 0);",
+    )?;
+    for table in TRACKED {
+        let columns: Vec<String> = db
+            .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let names = columns.join(",");
+        let set: Vec<_> = columns.iter().map(|c| format!("{c}='||quote(old.{c})||'")).collect();
+        let values: Vec<_> = columns.iter().map(|c| format!("'||quote(old.{c})||'")).collect();
+        let log = |event: &str, name: &str, sql: String| {
+            format!(
+                "DROP TRIGGER IF EXISTS temp.undo_{table}_{name};
+                 CREATE TEMP TRIGGER undo_{table}_{name} {event} ON main.{table}
+                 WHEN (SELECT active FROM undo_state) BEGIN
+                 INSERT INTO undo_log(step, sql) SELECT step, '{sql}' FROM undo_state; END;"
+            )
+        };
+        db.execute_batch(&[
+            log("AFTER INSERT", "i", format!("DELETE FROM {table} WHERE rowid='||new.rowid||'")),
+            log("AFTER UPDATE", "u", format!("UPDATE {table} SET {} WHERE rowid='||old.rowid||'", set.join(","))),
+            log("BEFORE DELETE", "d", format!("INSERT INTO {table}(rowid,{names}) VALUES('||old.rowid||',{})", values.join(","))),
+        ].concat())?;
+    }
+    Ok(())
+}
+
+pub fn begin_step(db: &Connection, same_as_last: bool) -> Result<()> {
+    db.execute("UPDATE undo_state SET step = step + ?1, active = 1", [!same_as_last])?;
+    db.execute(
+        "DELETE FROM undo_log WHERE step <= (SELECT step FROM undo_state) - ?1",
+        [KEEP_STEPS],
+    )?;
+    Ok(())
+}
+
+pub fn end_step(db: &Connection) -> Result<()> {
+    db.execute("UPDATE undo_state SET active = 0", [])?;
+    Ok(())
+}
+
+pub fn forget_undo(db: &Connection) -> Result<()> {
+    db.execute("DELETE FROM undo_log", [])?;
+    Ok(())
+}
+
+pub fn undo(db: &Connection) -> Result<bool> {
+    let step: Option<i64> = db.query_row("SELECT max(step) FROM undo_log", [], |r| r.get(0))?;
+    let Some(step) = step else { return Ok(false) };
+    let sql: Vec<String> = db
+        .prepare("SELECT sql FROM undo_log WHERE step = ?1 ORDER BY seq DESC")?
+        .query_map([step], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for s in sql {
+        db.execute(&s, [])?;
+    }
+    db.execute("DELETE FROM undo_log WHERE step = ?1", [step])?;
+    Ok(true)
+}
+
+// ---------- 행 변환 ----------
+
+fn text_error(i: usize, e: impl std::error::Error + Send + Sync + 'static) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
+}
+
+pub fn date(r: &Row, i: usize) -> rusqlite::Result<Option<chrono::NaiveDate>> {
+    r.get::<_, Option<String>>(i)?
+        .map(|s| s.parse().map_err(|e| text_error(i, e)))
+        .transpose()
+}
+
+const COLUMNS: &str = "id, category_id, series_id, original_date, title, location, body, all_day, start, end, tzid, rrule, repeat_until";
+
+fn event(r: &Row) -> rusqlite::Result<Event> {
+    let time = |i| wall::parse(&r.get::<_, String>(i)?).map_err(|e| text_error(i, e));
+    Ok(Event {
+        id: r.get(0)?,
+        series_id: r.get(2)?,
+        original_date: date(r, 3)?,
+        tzid: r.get(10)?,
+        input: EventInput {
+            category_id: r.get(1)?,
+            title: r.get(4)?,
+            location: r.get(5)?,
+            body: r.get(6)?,
+            all_day: r.get(7)?,
+            start: time(8)?,
+            end: time(9)?,
+            rrule: r.get(11)?,
+            repeat_until: date(r, 12)?,
+        },
+    })
+}
+
+pub fn events(db: &Connection, filter: &str, args: impl rusqlite::Params) -> Result<Vec<Event>> {
+    let found = db
+        .prepare_cached(&format!("SELECT {COLUMNS} FROM events WHERE {filter}"))?
+        .query_map(args, event)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+pub fn find(db: &Connection, id: &str) -> Result<Option<Event>> {
+    Ok(events(db, "id = ?1", [id])?.pop())
+}
+
+/// 새로 넣거나, 이미 있으면 내용을 바꾼다.
+pub fn put(db: &Connection, e: &Event) -> Result<()> {
+    let i = &e.input;
+    db.prepare_cached(&format!(
+        "INSERT INTO events({COLUMNS}) VALUES
+           (:id, :cat, :series, :orig, :title, :loc, :body, :all_day, :start, :end, :tz, :rrule, :until)
+         ON CONFLICT(id) DO UPDATE SET category_id=:cat, series_id=:series, original_date=:orig,
+           title=:title, location=:loc, body=:body, all_day=:all_day, start=:start, end=:end,
+           tzid=:tz, rrule=:rrule, repeat_until=:until"
+    ))?
+    .execute(named_params! {
+        ":id": e.id, ":cat": i.category_id, ":series": e.series_id,
+        ":orig": e.original_date.map(|d| d.to_string()),
+        ":title": i.title.trim(), ":loc": i.location.trim(), ":body": i.body, ":all_day": i.all_day,
+        ":start": wall::text(&i.start), ":end": wall::text(&i.end), ":tz": e.tzid,
+        ":rrule": i.rrule, ":until": i.repeat_until.map(|d| d.to_string()),
+    })?;
+    Ok(())
+}
+
+pub fn exdates(db: &Connection, id: &str) -> Result<Vec<chrono::NaiveDate>> {
+    let found = db
+        .prepare_cached("SELECT date FROM exdates WHERE event_id = ?1")?
+        .query_map([id], |r| Ok(date(r, 0)?.expect("NOT NULL")))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+pub fn add_exdate(db: &Connection, id: &str, d: chrono::NaiveDate) -> Result<()> {
+    db.execute("INSERT OR IGNORE INTO exdates VALUES (?1, ?2)", params![id, d.to_string()])?;
+    Ok(())
+}
+
+pub fn categories(db: &Connection) -> Result<Vec<Category>> {
+    let found = db
+        .prepare_cached("SELECT id, name, color, visible FROM categories ORDER BY sort")?
+        .query_map([], |r| {
+            Ok(Category { id: r.get(0)?, name: r.get(1)?, color: r.get(2)?, visible: r.get(3)? })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+pub fn meta(db: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(db.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+}
+
+pub fn set_meta(db: &Connection, key: &str, value: &str) -> Result<()> {
+    db.execute("INSERT OR REPLACE INTO meta VALUES (?1, ?2)", [key, value])?;
+    Ok(())
+}
