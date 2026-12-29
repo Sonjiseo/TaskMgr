@@ -352,8 +352,11 @@ export const closePop = () => set({ pop: null, ghost: null });
 export async function readSharing() {
   const sharing = await share<Sharing>({ cmd: 'state' });
   const old = get().sharing;
-  set({ sharing });
-  if (old && old.rev !== sharing.rev && get().ready) await refresh();
+  // 끌고 있는 동안에는 달력을 바꾸지 않고 다음에 다시 본다
+  if (old && old.rev !== sharing.rev && get().lifted) return;
+  if (!old || JSON.stringify(old) !== JSON.stringify(sharing)) set({ sharing });
+  // 내가 한 일이 아니므로 움직임 없이 바꾼다
+  if (old && old.rev !== sharing.rev && get().ready) await load((u) => u());
 }
 /** 공유 명령을 실행한다. 되지 않으면 이유를 알리고 `undefined`를 돌려준다. */
 export async function shareChange<T = null>(command: Parameters<typeof share>[0], message?: string): Promise<T | undefined> {

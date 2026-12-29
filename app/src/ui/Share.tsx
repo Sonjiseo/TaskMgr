@@ -103,7 +103,7 @@ function SourceRow({ s }: { s: Source }) {
       </div>
       {pick && <Colors value={s.color} onPick={(color) => void setSource(s, { color })} />}
       {s.state === 'waiting' ? <><p className="sm">상대가 승인하면 일정이 보입니다. 상대 화면에 나온 번호가 이 번호와 같아야 합니다.</p><p className="code" aria-label={`확인 번호 ${[...s.code].join(' ')}`}>{s.code}</p></>
-        : <p className="sm">{s.state === 'ended' ? '상대가 공유를 끝내 받은 일정을 지웠습니다' : `일정 ${s.count}개, ${ago(s.synced_at)}에 받음`}</p>}
+        : <p className="sm">{s.state === 'ended' ? '상대가 요청을 거절했거나 공유를 끝냈습니다. 받은 일정은 지웠습니다' : `일정 ${s.count}개, ${ago(s.synced_at)}에 받음`}</p>}
       {s.error && <p className="err">{s.error}</p>}
     </section>
   );

@@ -904,6 +904,34 @@ test('공유: 요청하고 번호를 비교해 승인하고, 보고, 끝낸다',
   assert.equal(await page.locator('#cal .ev.own').count(), 0);
 }, { width: 1360, height: 900 });
 
+for (const [name, view] of [['중간 창', { width: 1000, height: 700 }], ['작은 창', { width: 480, height: 760 }]]) {
+  test(`할 일과 빠른 입력: ${name}, 어두운 화면`, async ({ page, open, add, call, shot }) => {
+    const { settings } = await call({ cmd: 'load', from: '2027-01-01', to: '2027-01-02' });
+    await call({ cmd: 'set_settings', settings: { ...settings, theme: 'dark' } });
+    await add('회의 일정', '06T10:00', '06T11:00');
+    const task = { category_id: 'todo', minutes: 30 };
+    await call({ cmd: 'add_task', task: { ...task, title: '아주 긴 제목을 가진 할 일은 줄을 바꾸어 모두 보여야 한다', due: '2027-01-05' } });
+    await call({ cmd: 'add_task', task: { ...task, title: '정리', start: '2027-01-06T13:00' } });
+    await open();
+    await page.click('[aria-label="할 일"]');
+    await page.waitForSelector('#tasks .tk');
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await shot(`tasks-${view.width}`);
+    await page.click('.tk:has-text("정리") button');
+    await page.waitForTimeout(300);
+    // 창이 화면 밖으로 나가지 않는다
+    const box = await page.locator('.pop').boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= view.width && box.y >= 0 && box.y + box.height <= view.height, JSON.stringify(box));
+    await shot(`task-form-${view.width}`);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('내일 3시 회의');
+    await page.waitForTimeout(400);
+    await shot(`find-${view.width}`);
+  }, view);
+}
+
 const list = tests.filter((t) => !only.length || only.some((o) => t.name.includes(o)));
 await Promise.all([0, 1, 2, 3].map(async () => { while (list.length) await one(list.shift()); }));
 await browser.close();

@@ -317,6 +317,12 @@ fn main() {
                 if settings(w.app_handle()).tray {
                     api.prevent_close();
                     let _ = w.hide();
+                    // 사라진 것이 아님을 처음 한 번만 알린다
+                    if with(&w.app_handle().state::<Shared>(), |s| s.once("tray")).unwrap_or(false) {
+                        let now = chrono::Local::now().naive_local();
+                        let text = "오른쪽 아래 트레이 아이콘에서 다시 열거나 끝낼 수 있습니다".into();
+                        notify(w.app_handle(), &Alert { id: String::new(), date: now.date(), title: "캘린더가 계속 실행됩니다".into(), text, end: now });
+                    }
                 } else {
                     w.app_handle().exit(0);
                 }

@@ -124,7 +124,11 @@ function Alerts() {
   );
 }
 
+/** 기본 카테고리를 볼 수 있는 동료 수 */
+const useExposed = () => useApp((a) => a.sharing?.viewers.filter((v) => v.active && v.grants[BASE_CATEGORY]).length ?? 0);
+
 function CategoryForm({ c, index, count }: { c: Category; index: number; count: number }) {
+  const exposed = useExposed();
   const s = useApp((a) => a.settings), palette = usePalette();
   const [name, setName] = useState(c.name);
   const wait = useRef(0);
@@ -162,7 +166,7 @@ function CategoryForm({ c, index, count }: { c: Category; index: number; count: 
       </div>
       {c.id === BASE_CATEGORY
         ? <p className="sm">기본 카테고리는 지울 수 없습니다. 다른 카테고리를 지우면 그 안의 일정이 여기로 옮겨집니다.</p>
-        : <div><button className="btn o" onClick={() => { pending.current = null; useApp.setState({ picked: BASE_CATEGORY }); void change({ cmd: 'delete_category', id: c.id }, `‘${c.name}’ 카테고리를 지우고 일정은 기본 카테고리로 옮겼습니다`); }}><Icon name="bin" size={18} />카테고리 삭제</button></div>}
+        : <div>{exposed > 0 && <p className="sm" style={{ marginBottom: 8 }}>기본 카테고리를 동료 {exposed}명에게 공유하고 있어, 이 카테고리를 지우면 옮겨진 일정도 보이게 됩니다.</p>}<button className="btn o" onClick={() => { pending.current = null; useApp.setState({ picked: BASE_CATEGORY }); void change({ cmd: 'delete_category', id: c.id }, `‘${c.name}’ 카테고리를 지우고 일정은 기본 카테고리로 옮겼습니다`); }}><Icon name="bin" size={18} />카테고리 삭제</button></div>}
     </div>
   );
 }

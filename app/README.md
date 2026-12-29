@@ -1,6 +1,6 @@
 # 캘린더
 
-혼자 쓰는 캘린더에 본문 에디터와 템플릿까지 넣은 2단계 버전이다. 설계는 [`docs/DESIGN.md`](../docs/DESIGN.md)에 있다.
+사내에서 서버 없이 쓰는 캘린더다. 설계는 [`docs/DESIGN.md`](../docs/DESIGN.md)에 있다.
 
 - 월/주/일/목록 보기, 끌어서 만들기·옮기기·길이 조절, 여러 날과 자정을 넘는 일정
 - 반복 일정과 종료일. 바꾸거나 지울 때 `이 일정만 / 이후 모두 / 전체` 선택
@@ -11,7 +11,20 @@
 - 테마 8종(미니멀, 선명, 소프트, 노르드, 로제 파인, 카푸친, 솔라라이즈드, 고대비)과 밝기(시스템/라이트/다크), 강조색, 일정 모양, 간격, 움직임, 시작 요일, 주말, 근무 시간
 - 하루 한 번 자동 백업(14개 보관), 직접 백업, 복원, 백업 폴더 변경
 
-할 일·빠른 입력·검색·알림·트레이는 3단계, 공유는 4단계다. 지금은 창을 닫으면 앱이 종료된다.
+- 기록 창: 일정에서 있었던 일을 쓰는 대로 저장. `Alt+T`로 지금 시각 넣기
+- 주간보고: 주차나 기간의 일정과 할 일을 골라 한 장으로 정리해 복사, 인쇄, 저장
+- 할 일: 기한, 시간 배정, 달력으로 끌기, 완료
+- `Ctrl+K` 빠른 입력과 전체 검색. 다른 프로그램을 쓰는 중에는 `Ctrl+Alt+N`
+- Windows 알림(5분 뒤 다시, 열기), 창을 닫아도 트레이에 상주, 로그인할 때 자동 시작
+- 동료와 보기 전용 공유: 카테고리마다 시간만, 제목과 시간, 전체 가운데 선택
+
+## 동료와 공유하기
+
+1. 일정을 보여줄 사람이 `설정 > 공유`에서 이름을 적고 `동료의 구독 요청 받기`를 켠다. Windows 방화벽이 물으면 허용한다.
+2. 볼 사람이 같은 화면에 상대의 PC 이름이나 IP를 넣고 `구독 요청`을 누른다.
+3. 두 화면의 6자리 번호가 같은지 확인하고, 보여줄 사람이 카테고리별 공개 범위를 골라 승인한다.
+
+포트는 TCP 47810이다. 접속이 안 되면 IT 담당자에게 이 포트의 인바운드 허용을 요청한다.
 
 ## 설치
 
@@ -28,8 +41,11 @@ GitHub Actions의 `캘린더` 실행에서 `team-calendar-windows`를 내려받�
 | `src-tauri/src/db.rs` | 스키마와 되돌리기 기록. 배포한 뒤에는 `MIGRATIONS` 끝에만 추가한다 |
 | `src-tauri/src/backup.rs` | 백업과 복원 |
 | `src-tauri/src/images.rs` | 이미지 저장, 읽기, 정리 |
+| `src-tauri/src/remind.rs`, `search.rs` | 알릴 때가 된 일정, 전체 검색 |
+| `src-tauri/src/share.rs`, `net.rs` | 공유 서버와 구독, TLS 통신 |
 | `src-tauri/src/api.rs` | 화면에서 부르는 명령 |
 | `src/state.ts` | 화면 상태와 저장 요청 |
+| `src/lib/quick.ts`, `report.ts` | 한 줄 입력 해석, 주간보고 |
 | `src/lib/rich.ts` | 본문의 형식과 마크다운 변환 |
 | `src/lib/themes.ts` | 테마의 색과 모양 |
 | `src/ui/` | 화면. 끌기는 `drag.ts`, 움직임은 `../motion.ts` |
@@ -51,7 +67,7 @@ npm test
 ```
 
 ```bash
-cargo test --test store --manifest-path src-tauri/Cargo.toml
+cargo test --test store --test share --manifest-path src-tauri/Cargo.toml
 ```
 
 앱 창 없이 브라우저로 화면을 볼 때는 `cargo run --example dev_server -- <데이터 폴더>`와 `npm run dev`를 함께 켠다. `npm run e2e`는 같은 방식으로 주요 동작을 시험하며 Playwright가 필요하다.

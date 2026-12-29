@@ -94,7 +94,9 @@ function Body() {
   }, [sheet, body]);
   const keep = async () => {
     const day = to < today ? to : today;
-    const input = { category_id: categoryOf(useApp.getState().categories, 'due').id, title, location: '', body, all_day: true, start: wall(day), end: wall(addDays(day, 1)), rrule: null, repeat_until: null, remind: -1, private: false };
+    const input = { category_id: categoryOf(useApp.getState().categories, 'due').id, title, location: '', body, all_day: true, start: wall(day), end: wall(addDays(day, 1)), rrule: null, repeat_until: null, remind: -1,
+      // 여러 일정의 내용이 섞여 있으므로 카테고리를 공유해도 보내지 않는다
+      private: true };
     const id = await change<string>({ cmd: 'create_event', event: input }, '보고서를 일정으로 저장했습니다');
     if (!id) return;
     close();

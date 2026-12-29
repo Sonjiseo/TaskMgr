@@ -50,6 +50,7 @@ const MAX_IMAGE: usize = 11 * 1024 * 1024;
 const MAX_WAITING: i64 = 20;
 const PAIR_TIME: Duration = Duration::from_secs(60);
 const PAIR_MAX: usize = 32;
+const TELL_EVERY: Duration = Duration::from_secs(20);
 /// 승인하지 않은 요청을 치우는 데 걸리는 시간
 const WAITING_DAYS: i64 = 3;
 const NAME_MAX: usize = 40;
@@ -333,6 +334,8 @@ struct Inner {
     rev: AtomicU64,
     wake: tokio::sync::Notify,
     on_request: Box<dyn Fn(String) + Send + Sync>,
+    /// 요청을 되풀이해 알림을 쏟아 내지 못하게 한다
+    told: Mutex<Option<Instant>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -363,6 +366,7 @@ impl Share {
             rev: AtomicU64::new(1),
             wake: Default::default(),
             on_request: Box::new(on_request),
+            told: Default::default(),
         });
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("share").build()?;
         rt.spawn(keep_syncing(inner.clone()));
@@ -830,7 +834,11 @@ async fn reveal(ConnectInfo(from): ConnectInfo<SocketAddr>, State(i): Ctx, Json(
         }
     };
     i.bump();
-    (i.on_request)(p.name);
+    let mut told = lock(&i.told);
+    if told.is_none_or(|t| t.elapsed() > TELL_EVERY) {
+        *told = Some(Instant::now());
+        (i.on_request)(p.name);
+    }
     Ok(Json(hello))
 }
 
