@@ -114,7 +114,7 @@ fn images_are_checked_and_deduplicated() {
     let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
     let hash = images::save(&d, &png).unwrap();
     assert_eq!(images::save(&d, &png).unwrap(), hash);
-    assert_eq!(images::list(&d), [hash.clone()]);
+    assert_eq!(images::list(&d), [hash.as_str()]);
     assert_eq!(images::load(&d, &hash).unwrap(), (png, "image/png"));
     assert!(images::save(&d, b"<svg onload=alert(1)>").is_err());
     assert!(images::save(&d, &vec![0; images::MAX_BYTES + 1]).is_err());

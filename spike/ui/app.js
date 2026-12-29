@@ -45,12 +45,18 @@ const FAIL = {
   protocol: '연결은 됐지만 이 앱의 응답이 아닙니다. 보안 장비가 통신을 가로채거나 다른 프로그램이 포트를 쓰고 있을 수 있습니다.',
   changed: '전에 확인한 PC와 인증서가 다릅니다. 동료가 앱을 다시 설치했는지 물어보세요.',
 };
-const line = (box, label, o) => {
-  box.append(el('b', label), o.ok ? el('span', `성공, ${o.ok.ms}ms`, 'ok') : el('span', FAIL[o.fail], 'no'));
+// 동료가 내 PC로 접속하지 못했을 때는 내 PC 쪽 원인을 알려 준다
+const BACK = {
+  timeout: '동료의 접속이 내 PC에 닿지 않습니다. 내 PC나 중간의 방화벽이 막고 있습니다.',
+  refused: '내 PC의 포트가 열려 있지 않습니다. 위쪽의 포트 오류를 확인하세요.',
+  protocol: '동료가 접속 결과를 보내지 못했습니다. 양쪽 앱의 버전이 같은지 확인하세요.',
+};
+const line = (box, label, o, words = FAIL) => {
+  box.append(el('b', label), o.ok ? el('span', `성공, ${o.ok.ms}ms`, 'ok') : el('span', words[o.fail] ?? FAIL[o.fail], 'no'));
 };
 const firewallHelp = () => {
   const d = el('div');
-  d.append(el('p', '내 PC의 방화벽이 막고 있습니다. IT 담당자에게 아래 명령을 관리자 PowerShell에서 실행해 달라고 요청하세요.'),
+  d.append(el('p', '먼저 IT 담당자에게 아래 명령을 관리자 PowerShell에서 실행해 달라고 요청하세요.'),
     el('code', `New-NetFirewallRule -DisplayName "Calendar Check" -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${me.port} -RemoteAddress LocalSubnet -Program "${me.exe}"`),
     el('p', '동료 PC가 다른 대역(서브넷)에 있으면 LocalSubnet 대신 그 대역을 적어야 합니다.'));
   return d;
@@ -66,7 +72,7 @@ $('#nf').addEventListener('submit', async (e) => {
     const { out, back } = await invoke('connect', { target });
     const box = el('div', null, 'r');
     line(box, '내 PC → 동료', out);
-    if (back) line(box, '동료 → 내 PC', back);
+    if (back) line(box, '동료 → 내 PC', back, BACK);
     $('#nr').replaceChildren(box);
     if (out.ok) $('#nr').append(el('p', `상대 PC 이름은 ${out.ok.hello.name}입니다.`));
     if (back?.fail === 'timeout') $('#nr').append(firewallHelp());
