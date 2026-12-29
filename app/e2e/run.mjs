@@ -178,10 +178,11 @@ test('편집 화면: 검사, 종일, 반복 종료일, 저장 전 확인', async
   await page.click('.pop >> text=자세히');
   await page.waitForTimeout(450);
   await page.fill('.sheet [aria-label="일정 제목"]', '교육');
-  await page.fill('[aria-label="종료 시각"]', '01:00');
+  await page.fill('.sheet [aria-label="종료 시각"]', '01:00');
   await page.click('.sheet .btn.k');
   assert.match(await page.innerText('.err'), /늦어야/);
-  await page.check('.sheet .ck');
+  await page.check('.sheet .chk:has-text("종일") .ck');
+  await page.check('.sheet .chk:has-text("여러 날") .ck');
   await page.fill('#ed-end', '2027-01-07');
   await page.selectOption('#ed-rule', 'FREQ=WEEKLY');
   await page.fill('[aria-label^="반복 종료일"]', '2027-01-13');
@@ -192,6 +193,56 @@ test('편집 화면: 검사, 종일, 반복 종료일, 저장 전 확인', async
   await same(['01-06T00:00~01-08T00:00 교육', '01-13T00:00~01-15T00:00 교육']);
 });
 
+test('빠른 만들기에서 날짜, 시간, 장소를 고친다', async ({ page, open, spot, same, call, until, shot }) => {
+  await open();
+  const a = await spot('2027-01-06', 13.2);
+  await page.mouse.click(a.x, a.y);
+  await page.keyboard.type('외부 미팅');
+  await page.fill('.pop [aria-label="시작 시각"]', '14:15');
+  assert.equal(await page.inputValue('.pop [aria-label="종료 시각"]'), '15:15');
+  await page.fill('.pop [aria-label="종료 시각"]', '14:00');
+  await page.click('.pop >> text=저장');
+  assert.match(await page.innerText('.pop .err'), /늦어야/);
+  await page.fill('.pop [aria-label="종료 시각"]', '16:00');
+  await page.fill('.pop [aria-label="날짜"]', '2027-01-08');
+  await page.fill('.pop [aria-label="장소"]', '3층 회의실');
+  await shot('quick');
+  await page.click('.pop >> text=저장');
+  await same(['01-08T14:15~01-08T16:00 외부 미팅']);
+  assert.equal((await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).events[0].location, '3층 회의실');
+  // 월 보기에서 N: 창이 오늘 칸을 가리지 않는다
+  await page.keyboard.press('m');
+  await page.waitForTimeout(600);
+  await page.keyboard.press('n');
+  await page.waitForTimeout(400);
+  const [p, c] = await page.evaluate(() => ['.pop', '[data-cell="2027-01-06"]'].map((q) => document.querySelector(q).getBoundingClientRect().toJSON()));
+  assert.ok(p.left >= c.right || p.right <= c.left, '팝오버가 오늘 칸을 가림');
+});
+
+test('겹친 일정과 짧은 일정', async ({ page, open, add, drag, center, spot, same, shot }) => {
+  await add('설계 문서 작성', '05T10:00', '05T12:00', { category_id: 'todo' });
+  await add('고객사 화상 미팅', '05T10:30', '05T11:30');
+  await add('인터뷰 면접관', '05T11:00', '05T12:00', { category_id: 'base' });
+  await add('스탠드업', '07T09:30', '07T09:45');
+  await open();
+  await shot('overlap');
+  // 제목이 잘리지 않고, 제목의 가운데를 누르면 그 일정이 잡힌다
+  for (const t of ['설계 문서 작성', '고객사 화상 미팅', '인터뷰 면접관', '스탠드업']) {
+    const ok = await page.evaluate((t) => {
+      const b = [...document.querySelectorAll('.tb b')].find((b) => b.textContent === t), r = b.getBoundingClientRect();
+      const mid = document.elementFromPoint(r.left + r.width / 2, r.top + 8);
+      return [b.scrollWidth <= b.clientWidth + 1, b.contains(mid)];
+    }, t);
+    assert.deepEqual(ok, [true, true], t);
+  }
+  const s = await center('.tb:has-text("스탠드업")');
+  assert.ok(s.bottom - s.top >= 22, `높이 ${s.bottom - s.top}`);
+  // 가운데보다 아래를 잡아도 길이가 아니라 위치가 바뀐다
+  const y = s.top + (s.bottom - s.top) * 0.6, b = await spot('2027-01-08', 14);
+  await drag({ x: s.x, y }, { x: b.x, y: b.y + (y - (await spot('2027-01-07', 9.5)).y) });
+  await same(['01-08T14:00~01-08T14:15 스탠드업'], '2027-01-07', '2027-01-09');
+});
+
 test('시작을 옮기면 종료도 따라간다', async ({ page, open, add, same }) => {
   await add('긴 회의', '05T22:00', '06T01:00');
   await open();
@@ -199,7 +250,7 @@ test('시작을 옮기면 종료도 따라간다', async ({ page, open, add, sam
   await page.click('.pop >> text=편집');
   await page.waitForTimeout(450);
   await page.fill('#ed-start', '2027-01-07');
-  await page.fill('[aria-label="시작 시각"]', '09:15');
+  await page.fill('.sheet [aria-label="시작 시각"]', '09:15');
   await page.click('.sheet .btn.k');
   await same(['01-07T09:15~01-07T12:15 긴 회의']);
 });
@@ -219,7 +270,19 @@ test('월 보기: 여러 날 띠, 더 보기, 옮기기', async ({ page, open, a
   await page.waitForTimeout(600);
   await drag(await center('.chip:has-text("출장") >> nth=1'), { x: (await center('[data-cell="2027-01-13"]')).x, y: (await center('[data-cell="2027-01-13"]')).y });
   await same(['01-22T12:00~01-22T13:00 점심'], '2027-01-22', '2027-01-23');
+  // 더 보기는 월 보기에 머문 채 그날의 일정을 모두 보여준다
+  const hidden = parseInt(await page.innerText('.more'));
   await page.click('.more');
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('.mol .lr').count(), 7);
+  assert.ok(hidden > 1);
+  assert.match(await page.innerText('#title'), /1월/);
+  await shot('more');
+  await page.click('.mol .lr:has-text("일정 6")');
+  assert.equal(await page.innerText('.pop h3'), '일정 6');
+  await page.keyboard.press('Escape');
+  await page.click('.more');
+  await page.click('.pop >> text=하루 보기');
   await page.waitForTimeout(500);
   assert.match(await page.innerText('#title'), /20일/);
   await shot('day');
@@ -275,7 +338,7 @@ test('환경설정이 저장되고 다시 열어도 유지된다', async ({ page
   await page.click('[aria-label="설정"]');
   await page.waitForTimeout(450);
   await shot('settings');
-  for (const t of ['다크', '채움', '촘촘', '일요일', '숨김', '최소']) await page.click(`.pane button:has(:text-is("${t}")), .pane .seg button:text-is("${t}")`);
+  for (const t of ['다크', '채움', '최소', '달력', '촘촘', '일요일', '숨김', '디자인']) if (t === '달력' || t === '디자인') { await page.click(`.nav >> text=${t}`); if (t === '디자인') await shot('settings-grid'); } else await page.click(`.pane button:has(:text-is("${t}")), .pane .seg button:text-is("${t}")`);
   await page.click('.pane [aria-label="색 #0c7d79"]');
   await until(async () => {
     const { settings: s } = await call({ cmd: 'load', from: '2027-01-01', to: '2027-01-02' });
@@ -502,8 +565,8 @@ test('템플릿: 불러와 만들고, 덧붙이고, 저장한다', async ({ page
   await page.click('.pop >> text=편집');
   await page.waitForTimeout(450);
   await shot('tpl-editor');
-  await page.selectOption('#ed-tpl', 'request');
-  await page.click('text=지금 내용을 템플릿으로 저장');
+  await page.selectOption('.sheet [aria-label="템플릿 불러오기"]', 'request');
+  await page.click('.sheet >> text=템플릿으로 저장');
   await page.waitForSelector('text=템플릿을 저장했습니다');
   await page.click('.sheet .btn.k');
   await until(async () => {
@@ -538,7 +601,7 @@ test('템플릿 관리: 추가, 고치기, 복제, 삭제, 일정 만들기', as
   await page.click('text=이 템플릿으로 일정 만들기');
   await page.waitForTimeout(500);
   assert.equal(await page.inputValue('.sheet .big'), '1/6 점검');
-  assert.equal(await page.inputValue('[aria-label="종료 시각"]'), '11:30');
+  assert.equal(await page.inputValue('.sheet [aria-label="종료 시각"]'), '11:30');
   assert.match(await page.innerText('.sheet .ed'), /전원/);
 });
 

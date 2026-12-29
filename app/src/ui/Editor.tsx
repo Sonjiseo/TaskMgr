@@ -19,6 +19,9 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
   const [endDay, setEndDay] = useState(from.all_day ? addDays(dayOf(from.end), -1) : dayOf(from.end));
   const [startTime, setStartTime] = useState(from.all_day ? '09:00' : from.start.slice(11));
   const [endTime, setEndTime] = useState(from.all_day ? '10:00' : from.end.slice(11));
+  // 끝나는 날짜는 필요할 때만 보인다
+  const [long, setLong] = useState(startDay !== endDay);
+  const days = long || endDay !== startDay;
   const [rule, setRule] = useState(from.rrule ?? '');
   const [until, setUntil] = useState(from.repeat_until ?? '');
   const [cat, setCat] = useState(from.category_id);
@@ -28,7 +31,7 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
   const rich = useRich(from.body, (b) => { body.current = b; onDirty(); });
   const [error, setError] = useState('');
   const first = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (!editing.id) first.current?.focus(); }, [editing]);
+  useEffect(() => first.current?.focus(), [editing]);
 
   // 시작을 옮기면 길이를 유지한 채 종료도 따라간다
   const moveStart = (day: string, time: string) => {
@@ -92,22 +95,26 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
     <form onSubmit={submit} onChange={() => { onDirty(); setError(''); }}>
       <div className="dh2">
         <h2 style={{ fontSize: 17 }}>{editing.id ? '일정 편집' : '새 일정'}</h2>
+        <span className="sp" />
+        <select className="in" aria-label="템플릿 불러오기" value="" onChange={(e) => apply(e.target.value)}>
+          <option value="">템플릿 불러오기</option>
+          {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
         <button type="button" className="ib" aria-label="닫기" data-close><Icon name="x" /></button>
       </div>
       <div className="scr">
         <input ref={first} className="big" value={title} placeholder="일정 제목" aria-label="일정 제목" autoComplete="off" onChange={(e) => setTitle(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && e.nativeEvent.isComposing && e.preventDefault()} />
         <div className="f">
-          <label htmlFor="ed-start">시작</label>
+          <label htmlFor="ed-start">일시</label>
           <div className="w">
-            <input id="ed-start" type="date" className="in" value={startDay} onChange={(e) => moveStart(e.target.value, startTime)} />
+            <input id="ed-start" type="date" className="in" aria-label="시작 날짜" value={startDay} onChange={(e) => moveStart(e.target.value, startTime)} />
             {!allDay && time('시작 시각', startTime, (v) => moveStart(startDay, v))}
-            <label className="chk"><input type="checkbox" className="ck" checked={allDay} onChange={(e) => { setAllDay(e.target.checked); if (e.target.checked && endDay < startDay) setEndDay(startDay); }} />종일</label>
-          </div>
-          <label htmlFor="ed-end">종료</label>
-          <div className="w">
-            <input id="ed-end" type="date" className="in" value={endDay} onChange={(e) => setEndDay(e.target.value)} />
+            {(days || !allDay) && '~'}
+            {days && <input id="ed-end" type="date" className="in" aria-label="종료 날짜" value={endDay} onChange={(e) => { setLong(true); setEndDay(e.target.value); }} />}
             {!allDay && time('종료 시각', endTime, setEndTime)}
+            <label className="chk"><input type="checkbox" className="ck" checked={allDay} onChange={(e) => { setAllDay(e.target.checked); if (e.target.checked && endDay < startDay) setEndDay(startDay); }} />종일</label>
+            <label className="chk"><input type="checkbox" className="ck" checked={days} onChange={(e) => { setLong(e.target.checked); if (!e.target.checked) setEndDay(startDay); }} />여러 날</label>
           </div>
           {error && <span className="err" role="alert">{error}</span>}
           <label htmlFor="ed-rule">반복</label>
@@ -119,21 +126,12 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
             {rule && <label className="chk"><input type="date" className="in" aria-label="반복 종료일 (비우면 계속)" value={until} onChange={(e) => setUntil(e.target.value)} />{until ? '까지' : '종료일 없음'}</label>}
           </div>
           <label htmlFor="ed-cat">카테고리</label>
-          <div className="w">
+          <div className="w one">
             <select id="ed-cat" className="in" value={cat} onChange={(e) => setCat(e.target.value)}>
               {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
+            <span className="pl"><Icon name="pin" size={17} /><input id="ed-place" className="in" aria-label="장소" value={place} placeholder="장소 또는 링크" autoComplete="off" onChange={(e) => setPlace(e.target.value)} /></span>
           </div>
-          <label htmlFor="ed-tpl">템플릿</label>
-          <div className="w">
-            <select id="ed-tpl" className="in" value="" onChange={(e) => apply(e.target.value)}>
-              <option value="">불러오기</option>
-              {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-            <button type="button" className="btn o" onClick={keepAsTemplate}>지금 내용을 템플릿으로 저장</button>
-          </div>
-          <label htmlFor="ed-place">장소</label>
-          <input id="ed-place" className="in" value={place} placeholder="장소 또는 링크" autoComplete="off" onChange={(e) => setPlace(e.target.value)} />
         </div>
         <RichEditor rich={rich} />
         <p className="sm" style={{ marginTop: 8 }}># 제목, - 목록, [ ] 체크, **굵게**처럼 입력하면 바로 서식이 됩니다. 링크는 Ctrl을 누르고 눌러 엽니다.</p>
@@ -146,7 +144,7 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
             <button type="button" className="btn k" autoFocus onClick={keep}>계속 편집</button>
           </>
         ) : (
-          <><button className="btn k">저장</button><button type="button" className="btn" data-close>취소</button><span className="sp" /><button type="button" className="btn o" onClick={copyMarkdown}>마크다운 복사</button></>
+          <><button className="btn k">저장</button><button type="button" className="btn" data-close>취소</button><span className="sp" /><button type="button" className="btn" onClick={keepAsTemplate}>템플릿으로 저장</button><button type="button" className="btn" onClick={copyMarkdown}>마크다운 복사</button></>
         )}
       </div>
     </form>

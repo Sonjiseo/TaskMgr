@@ -9,6 +9,7 @@ use serde_json::Value;
 use tauri::{
     http,
     ipc::{InvokeBody, Request},
+    webview::PageLoadEvent,
     AppHandle, Manager, State,
 };
 use tauri_plugin_dialog::DialogExt;
@@ -66,6 +67,19 @@ async fn open_link(app: AppHandle, url: String) -> Result<(), String> {
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// 화면보다 큰 창은 아래쪽 단추가 가려지므로 화면에 맞춘다. 배율이 높은 노트북에서 처음 열 때 생긴다.
+fn fit_screen(w: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let Some(screen) = w.current_monitor()?.or(w.primary_monitor()?) else { return Ok(()) };
+    let (area, size) = (screen.work_area().size, w.outer_size()?);
+    if w.is_maximized()? || (size.width <= area.width && size.height <= area.height) {
+        return Ok(());
+    }
+    // 최대화를 풀었을 때 돌아갈 크기
+    w.set_size(tauri::PhysicalSize::new(size.width.min(area.width * 9 / 10), size.height.min(area.height * 9 / 10)))?;
+    w.center()?;
+    w.maximize()
+}
+
 fn main() {
     tauri::Builder::default()
         // 두 번 실행하면 이미 떠 있는 창을 보여준다
@@ -95,7 +109,18 @@ fn main() {
             });
         })
         .invoke_handler(tauri::generate_handler![call, pick_backup_dir, open_backup_dir, save_image, open_link])
+        // 창을 만든 직후에는 크기를 알 수 없는 환경이 있어, 화면을 읽은 뒤에 한 번 더 맞춘다
+        .on_page_load(|view, load| {
+            if load.event() == PageLoadEvent::Finished {
+                if let Some(w) = view.get_webview_window("main") {
+                    let _ = fit_screen(&w);
+                }
+            }
+        })
         .setup(|app| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = fit_screen(&w);
+            }
             let dir = app.path().app_data_dir()?;
             let store: Shared = Arc::new(Mutex::new(
                 Store::open(&dir).map_err(|e| format!("{e}\n데이터 위치: {}", dir.display())),

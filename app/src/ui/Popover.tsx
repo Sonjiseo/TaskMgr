@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { clock, dayLabel, dayOf, minutesOf, wall } from '../lib/dates';
-import { lastDay } from '../lib/layout';
+import { addDays, clock, dayLabel, dayOf, isDay, minutesBetween, minutesOf, wall } from '../lib/dates';
+import { keyOf, lastDay, onDay, timeOn } from '../lib/layout';
 import { repeatName } from '../lib/repeat';
 import type { Occurrence } from '../lib/types';
 import { openLink } from '../lib/api';
 import { fillTitle } from '../lib/rich';
-import { blank, categoryOf, closePop, compose, createEvent, deleteEvent, edit, say, useApp, type Pop } from '../state';
+import { blank, categoryOf, closePop, compose, createEvent, deleteEvent, edit, nextKey, say, setView, useApp, type Pop, type Rect } from '../state';
 import { Icon, useLast } from './parts';
 import { RichView } from './Rich';
 
@@ -43,6 +43,34 @@ function Show({ event: o }: { event: Occurrence }) {
   );
 }
 
+/** 월 보기를 벗어나지 않고 그날의 일정을 모두 보여준다. */
+function More({ day, rect }: { day: string; rect: Rect }) {
+  const events = useApp((s) => s.events), categories = useApp((s) => s.categories);
+  const off = new Set(categories.filter((c) => !c.visible).map((c) => c.id));
+  const list = onDay(events.filter((o) => !off.has(o.category_id)), day);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.querySelector('button')?.focus({ preventScroll: true }), []);
+  return (
+    <>
+      <div className="mt2">
+        <h3>{dayLabel(day)}</h3>
+        <button className="btn" onClick={() => { closePop(); setView('day', day); }}>하루 보기</button>
+        <button className="ib" aria-label="닫기" onClick={closePop}><Icon name="x" size={18} /></button>
+      </div>
+      <div className="mol" ref={box}>
+        {list.map((o) => (
+          <button key={keyOf(o)} className="lr" onClick={() => useApp.setState({ pop: { kind: 'show', key: nextKey(), event: o, rect } })}>
+            <i className="dot" style={{ '--ec': categoryOf(categories, o.category_id).color } as React.CSSProperties} /><span>{timeOn(o, day)}</span><b>{o.title}</b>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** 누르면 바로 고르는 창이 열리는 날짜와 시각 입력칸 */
+const pick = (e: React.MouseEvent<HTMLInputElement>) => { try { e.currentTarget.showPicker(); } catch { /* 지원하지 않으면 직접 입력한다 */ } };
+
 function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
   const categories = useApp((s) => s.categories), templates = useApp((s) => s.templates);
   const [input, setInput] = useState(() => blank(day, start, end, allDay));
@@ -54,26 +82,69 @@ function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
     const { ghost } = useApp.getState();
     if (ghost?.hold) useApp.setState({ ghost: { ...ghost, title: input.title.trim() || '새 일정', color: categoryOf(categories, input.category_id).color } });
   }, [input, categories]);
-  const apply = (id: string) => {
-    const t = templates.find((x) => x.id === id), base = blank(day, start, end, allDay);
-    const own = input.title === filled.current ? '' : input.title;
-    filled.current = t ? fillTitle(t.title, day) : '';
-    setInput({
-      ...input, title: own || filled.current, body: t?.body ?? '', category_id: t?.category_id ?? base.category_id,
-      end: t && !allDay ? wall(day, start + t.minutes) : base.end,
-    });
+  // 시각은 입력 중에 비어 있을 수 있어 따로 둔다
+  const [when, setWhen] = useState({ day, from: input.start.slice(11), to: input.end.slice(11) });
+  const [error, setError] = useState('');
+  const show = (d: string, from: number, to: number) => {
     const { ghost } = useApp.getState();
-    if (ghost?.hold) useApp.setState({ ghost: { ...ghost, end: t ? Math.min(1440, start + t.minutes) : end } });
+    if (ghost?.hold) useApp.setState({ ghost: { ...ghost, day: d, start: from, end: Math.min(1440, to) } });
+  };
+  const move = (next: Partial<typeof when>) => {
+    const w = { ...when, ...next };
+    const at = (t: string) => minutesOf(`${w.day}T${t}`);
+    setError('');
+    if (isDay(w.day) && allDay) setInput({ ...input, start: wall(w.day), end: wall(addDays(w.day, 1)) });
+    else if (isDay(w.day) && w.from && w.to) {
+      // 시작이나 날짜를 옮기면 길이를 유지한다
+      const length = minutesBetween(input.start, input.end);
+      const from = at(w.from), to = next.to ? at(w.to) || 1440 : from + length;
+      if (to > from) {
+        const end = wall(w.day, to);
+        w.to = end.slice(11);
+        setInput({ ...input, start: wall(w.day, from), end });
+        show(w.day, from, to);
+      }
+    }
+    setWhen(w);
+  };
+  const apply = (id: string) => {
+    const t = templates.find((x) => x.id === id);
+    const own = input.title === filled.current ? '' : input.title;
+    filled.current = t ? fillTitle(t.title, dayOf(input.start)) : '';
+    const from = minutesOf(input.start), length = t?.minutes ?? end - start;
+    const next = allDay ? input.end : wall(dayOf(input.start), from + length);
+    setInput({ ...input, title: own || filled.current, body: t?.body ?? '', category_id: t?.category_id ?? blank(day, start, end, allDay).category_id, end: next });
+    if (!allDay) {
+      setWhen({ day: dayOf(input.start), from: input.start.slice(11), to: next.slice(11) });
+      show(dayOf(input.start), from, from + length);
+    }
     title.current?.focus();
   };
-  const save = () => { closePop(); void createEvent(input); };
+  const save = () => {
+    if (!isDay(when.day) || (!allDay && (!when.from || !when.to))) return setError('날짜와 시간을 모두 입력하세요');
+    if (!allDay && (when.day !== dayOf(input.start) || when.from !== input.start.slice(11) || when.to !== input.end.slice(11))) return setError('종료는 시작보다 늦어야 합니다');
+    closePop();
+    void createEvent(input);
+  };
   return (
     <form onSubmit={(e) => { e.preventDefault(); save(); }}>
       <input ref={title} className="big" placeholder="일정 제목" aria-label="일정 제목" autoComplete="off" value={input.title}
         onChange={(e) => setInput({ ...input, title: e.target.value })}
         // 한글을 조합하는 중에 누른 Enter는 글자를 확정할 뿐이다
         onKeyDown={(e) => e.key === 'Enter' && e.nativeEvent.isComposing && e.preventDefault()} />
-      <div className="meta"><div><Icon name="clock" size={17} /><span>{dayLabel(day)} {allDay ? '종일' : `${clock(start)}~${clock(minutesOf(input.end) || 1440)}`}</span></div></div>
+      <div className="qk">
+        <Icon name="clock" size={17} />
+        <div>
+          <input type="date" aria-label="날짜" value={when.day} onClick={pick} onChange={(e) => move({ day: e.target.value })} />
+          {allDay ? <span>종일</span> : <>
+            <input type="time" aria-label="시작 시각" value={when.from} onChange={(e) => move({ from: e.target.value })} />~
+            <input type="time" aria-label="종료 시각" value={when.to} onChange={(e) => move({ to: e.target.value })} />
+          </>}
+        </div>
+        <Icon name="pin" size={17} />
+        <input aria-label="장소" placeholder="장소 또는 링크" autoComplete="off" value={input.location} onChange={(e) => setInput({ ...input, location: e.target.value })} />
+      </div>
+      {error && <p className="err" role="alert">{error}</p>}
       <div className="chips">
         {categories.map((c) => (
           <button key={c.id} type="button" aria-pressed={c.id === input.category_id} onClick={() => setInput({ ...input, category_id: c.id })}>
@@ -89,7 +160,7 @@ function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
       )}
       <div className="acts">
         <button className="btn k">저장</button>
-        <button type="button" className="btn o" onClick={() => compose({ ...input, start: allDay ? input.start : wall(day, start) })}>자세히</button>
+        <button type="button" className="btn o" onClick={() => compose(input)}>자세히</button>
         <span className="sp" />
         <button type="button" className="btn" onClick={closePop}>취소</button>
       </div>
@@ -122,7 +193,7 @@ export function Popover() {
   }, [pop]);
   return (
     <div className="pop" role="dialog" aria-label="일정" ref={ref} hidden={!pop} inert={!pop}>
-      {last && (last.kind === 'show' ? <Show key={last.key} event={last.event} /> : <Quick {...last} key={last.key} />)}
+      {last && (last.kind === 'show' ? <Show key={last.key} event={last.event} /> : last.kind === 'more' ? <More key={last.key} day={last.day} rect={last.rect} /> : <Quick {...last} key={last.key} />)}
     </div>
   );
 }

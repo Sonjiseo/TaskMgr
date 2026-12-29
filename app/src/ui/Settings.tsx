@@ -14,8 +14,8 @@ import { Templates } from './Templates';
 
 const css = (v: Record<string, string | number>) => v as React.CSSProperties;
 
-function Card({ on, name, note, onPick, children }: { on: boolean; name: string; note: string; onPick: (e: React.MouseEvent) => void; children: ReactNode }) {
-  return <button type="button" className="card" aria-pressed={on} onClick={onPick}>{children}<span>{name}</span><small>{note}</small></button>;
+function Card({ on, name, note, tip, onPick, children }: { on: boolean; name: string; note?: string; tip?: string; onPick: (e: React.MouseEvent) => void; children: ReactNode }) {
+  return <button type="button" className="card" aria-pressed={on} title={tip} onClick={onPick}>{children}<span>{name}</span>{note && <small>{note}</small>}</button>;
 }
 
 function Env() {
@@ -24,23 +24,6 @@ function Env() {
     <span className={`shp${v === 'bar' ? ' bar' : ''}`} aria-hidden="true">
       {cats.slice(0, 3).map((c, i) => <span key={c.id} className="ev" style={toneVars(c.color, v, palette)}><b>{c.name}</b><small>{10 + i}:00</small></span>)}
     </span>
-  );
-  // 실제 간격을 60%로 줄여 보여준다
-  const density = (px: number) => {
-    const h = px * 0.6, a = cats[0], b = cats[1] ?? cats[0];
-    return (
-      <span className="dns" style={css({ '--h': `${h}px` })} aria-hidden="true">
-        {Array.from({ length: Math.ceil(134 / h) }, (_, i) => <i key={i} style={{ top: i * h + 4 }}>{9 + i}</i>)}
-        <span className="ev" style={{ ...toneVars(a.color, s.shape, palette), top: 1, height: h - 2 }}><b>{a.name}</b></span>
-        <span className="ev" style={{ ...toneVars(b.color, s.shape, palette), top: h + 1, height: h * 1.5 - 2 }}><b>{b.name}</b></span>
-      </span>
-    );
-  };
-  const hours = (px: number) => `한 화면에 약 ${Math.min(24, Math.round(((document.querySelector('#cal')?.clientHeight ?? 700) - 84) / px))}시간`;
-  const hourPick = (label: string, value: number, from: number, to: number, save: (v: number) => void) => (
-    <select className="in" aria-label={label} style={{ width: 92 }} value={value} onChange={(e) => save(+e.target.value)}>
-      {Array.from({ length: to - from + 1 }, (_, i) => <option key={i} value={from + i}>{from + i}시</option>)}
-    </select>
   );
   // 하루치 달력을 그 테마의 색과 모양으로 작게 그린다
   const mini = (t: Theme) => {
@@ -58,15 +41,13 @@ function Env() {
     <>
     <span className="lab">테마</span>
     <div className="cards themes">
-      {THEMES.map((t) => <Card key={t.id} on={s.design === t.id} name={t.name} note={t.note} onPick={(e) => saveSettings({ design: t.id, shape: t.shape, accent: '' }, { x: e.clientX, y: e.clientY })}>{mini(t)}</Card>)}
+      {THEMES.map((t) => <Card key={t.id} on={s.design === t.id} name={t.name} tip={t.note} onPick={(e) => saveSettings({ design: t.id, shape: t.shape, accent: '' }, { x: e.clientX, y: e.clientY })}>{mini(t)}</Card>)}
     </div>
     <div className="two">
       <div className="fl">
         <div><span>밝기</span><Seg label="밝기" value={s.theme} options={[['auto', '시스템'], ['light', '라이트'], ['dark', '다크']]} onPick={(theme, e) => saveSettings({ theme }, { x: e.clientX, y: e.clientY })} /></div>
         <div><span>강조색</span><Colors own={paletteOf(s, dark).acc} value={s.accent} onPick={(accent) => saveSettings({ accent })} /></div>
         <div><span>움직임</span><Seg label="움직임" value={s.motion} options={[[true, '부드럽게'], [false, '최소']]} onPick={(motion) => saveSettings({ motion })} /></div>
-        <div><span>한 주의 시작</span><Seg label="한 주의 시작" value={s.first_day} options={[[1, '월요일'], [0, '일요일']]} onPick={(first_day) => saveSettings({ first_day })} /></div>
-        <div><span>주말</span><Seg label="주말" value={s.weekend} options={[[true, '표시'], [false, '숨김']]} onPick={(weekend) => saveSettings({ weekend })} /></div>
       </div>
       <div>
         <span className="lab">일정 모양</span>
@@ -75,6 +56,39 @@ function Env() {
             <Card key={v} on={s.shape === v} name={name} note={note} onPick={() => saveSettings({ shape: v })}>{shape(v)}</Card>
           ))}
         </div>
+      </div>
+    </div>
+    </>
+  );
+}
+
+/** 시간표를 보는 방식 */
+function Grid() {
+  const s = useApp((a) => a.settings), cats = useApp((a) => a.categories), palette = usePalette();
+  // 실제 간격을 60%로 줄여 보여준다
+  const density = (px: number) => {
+    const h = px * 0.6, a = cats[0], b = cats[1] ?? cats[0];
+    return (
+      <span className="dns" style={css({ '--h': `${h}px` })} aria-hidden="true">
+        {Array.from({ length: Math.ceil(134 / h) }, (_, i) => <i key={i} style={{ top: i * h + 4 }}>{9 + i}</i>)}
+        <span className="ev" style={{ ...toneVars(a.color, s.shape, palette), top: 1, height: h - 2 }}><b>{a.name}</b></span>
+        <span className="ev" style={{ ...toneVars(b.color, s.shape, palette), top: h + 1, height: h * 1.5 - 2 }}><b>{b.name}</b></span>
+      </span>
+    );
+  };
+  const hours = (px: number) => `한 화면에 약 ${Math.min(24, Math.round(((document.querySelector('#cal')?.clientHeight ?? 700) - 84) / px))}시간`;
+  const hourPick = (label: string, value: number, from: number, to: number, save: (v: number) => void) => (
+    <select className="in" aria-label={label} style={{ width: 92 }} value={value} onChange={(e) => save(+e.target.value)}>
+      {Array.from({ length: to - from + 1 }, (_, i) => <option key={i} value={from + i}>{from + i}시</option>)}
+    </select>
+  );
+  return (
+    <div className="two">
+      <div className="fl">
+        <div><span>한 주의 시작</span><Seg label="한 주의 시작" value={s.first_day} options={[[1, '월요일'], [0, '일요일']]} onPick={(first_day) => saveSettings({ first_day })} /></div>
+        <div><span>주말</span><Seg label="주말" value={s.weekend} options={[[true, '표시'], [false, '숨김']]} onPick={(weekend) => saveSettings({ weekend })} /></div>
+      </div>
+      <div>
         <span className="lab">간격</span>
         <div className="cards">
           {([['cozy', '여유'], ['normal', '보통'], ['tight', '촘촘']] as const).map(([v, name]) => (
@@ -87,7 +101,6 @@ function Env() {
         </div>
       </div>
     </div>
-    </>
   );
 }
 
@@ -232,7 +245,7 @@ function Backup() {
   );
 }
 
-const PANES = { env: Env, cat: Categories, tpl: Templates, bin: Trash, backup: Backup };
+const PANES = { env: Env, grid: Grid, cat: Categories, tpl: Templates, bin: Trash, backup: Backup };
 
 export function Settings() {
   const tab = useApp((a) => a.tab);
@@ -256,7 +269,9 @@ export function Settings() {
       <div className="db">
         <nav className="nav" aria-label="설정 메뉴" ref={nav}>
           <i className="th" />
-          {item('env', '환경설정')}
+          <h3>환경설정</h3>
+          {item('env', '디자인')}
+          {item('grid', '달력')}
           <h3>사용자 설정</h3>
           {item('cat', '카테고리', cats)}
           {item('tpl', '템플릿', tpl)}

@@ -33,12 +33,31 @@ describe('날짜', () => {
 });
 
 describe('배치', () => {
-  it('겹치는 일정을 나누고, 겹치지 않으면 넓게 쓴다', () => {
-    const b = dayBlocks([
-      o('2027-01-05T09:00', '2027-01-05T10:00'), o('2027-01-05T09:30', '2027-01-05T10:30'),
-      o('2027-01-05T10:00', '2027-01-05T11:00'), o('2027-01-05T13:00', '2027-01-05T14:00'),
-    ], '2027-01-05');
-    expect(b.map((x) => [x.col, x.cols])).toEqual([[0, 2], [1, 2], [0, 2], [0, 1]]);
+  const at = (...t: string[]) => dayBlocks(t.map((x) => { const [a, b] = x.split('~'); return o(`2027-01-05T${a}`, `2027-01-05T${b}`); }), '2027-01-05');
+  const box = (list: ReturnType<typeof at>) => list.map((x) => [Math.round(x.left), Math.round(x.width), x.layer]);
+  it('비슷한 때 시작하면 나누고, 나중에 시작하면 위에 얹는다', () => {
+    expect(box(at('09:00~10:00', '09:15~10:15', '13:00~14:00'))).toEqual([[0, 50, 0], [50, 50, 0], [0, 100, 0]]);
+    const b = at('10:00~12:00', '10:30~11:30', '11:00~12:00');
+    expect(box(b)).toEqual([[0, 100, 0], [12, 88, 1], [24, 76, 2]]);
+    expect(b.map((x) => x.clear)).toEqual([630, 660, 1440]);
+  });
+  it('먼저 끝난 일정의 자리가 비면 거기에 놓는다', () => {
+    const b = at('10:00~11:00', '10:00~13:00', '11:00~12:00');
+    expect(box(b)).toEqual([[0, 50, 0], [50, 50, 0], [50, 50, 1]]);
+  });
+  it('어떻게 겹쳐도 제목 줄은 가려지지 않고 너무 좁아지지 않는다', () => {
+    let seed = 7;
+    const rnd = (n: number) => (seed = (seed * 16807) % 2147483647) % n;
+    for (let k = 0; k < 400; k++) {
+      const list = Array.from({ length: 2 + rnd(6) }, () => { const s = 480 + rnd(20) * 15; return { s, e: s + 15 + rnd(10) * 15 }; });
+      const t = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+      for (const b of at(...list.map((x) => `${t(x.s)}~${t(x.e)}`))) {
+        expect(b.clear - b.start).toBeGreaterThanOrEqual(30);
+        expect(b.left).toBeGreaterThanOrEqual(0);
+        expect(b.left + b.width).toBeLessThanOrEqual(100.01);
+        expect(b.width).toBeGreaterThan(5);
+      }
+    }
   });
   it('자정을 넘는 일정은 날마다 잘린다', () => {
     const e = [o('2027-01-05T23:00', '2027-01-06T01:00')];

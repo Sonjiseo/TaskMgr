@@ -1,4 +1,4 @@
-import { addDays, dayOf, diffDays, minutesBetween, minutesOf, type Day } from './dates';
+import { addDays, clock, dayOf, diffDays, minutesBetween, minutesOf, type Day } from './dates';
 import type { Occurrence } from './types';
 
 export const keyOf = (o: Occurrence) => `${o.id}|${o.date}`;
@@ -14,43 +14,85 @@ export interface Block {
   o: Occurrence;
   start: number;
   end: number;
-  col: number;
-  cols: number;
+  /** 하루 칸에서의 가로 위치와 너비(%), 겹친 순서 */
+  left: number;
+  width: number;
+  layer: number;
+  /** 이 시각부터는 위에 얹힌 일정에 가려진다 */
+  clear: number;
 }
 
-/** 하루 시간표. 겹치는 일정은 옆으로 나눠 놓는다. */
-export function dayBlocks(events: Occurrence[], day: Day): Block[] {
-  const out: Block[] = [];
-  let group: Block[] = [];
-  let until = -1;
-  const close = () => {
-    const cols = Math.max(0, ...group.map((b) => b.col)) + 1;
-    group.forEach((b) => (b.cols = cols));
-    group = [];
-    until = -1;
-  };
-  const list = events
+/** 시작이 이만큼 떨어져 있으면 먼저 시작한 일정의 제목이 보이므로 그 위에 얹는다. */
+const TITLE = 30;
+/** 얹을 때 아래 일정이 보이도록 남기는 너비(%) */
+const STEP = 12;
+
+/**
+ * 하루 시간표. 비슷한 때 시작하는 일정은 옆으로 나누고, 나중에 시작하는 일정은 조금 들여서 위에 얹는다.
+ * `least`: 짧은 일정도 이 시간만큼의 높이로 그린다.
+ */
+export function dayBlocks(events: Occurrence[], day: Day, least = 20): Block[] {
+  const all: Block[] = events
     .filter((o) => !isBar(o) && dayOf(o.start) <= day && lastDay(o) >= day)
     .map((o) => ({
       o,
       start: dayOf(o.start) < day ? 0 : minutesOf(o.start),
       end: dayOf(o.end) > day ? 1440 : minutesOf(o.end),
-      col: 0,
-      cols: 1,
+      left: 0, width: 100, layer: 0, clear: 1440,
     }))
     .sort((a, b) => a.start - b.start || b.end - a.end);
-  // 아주 짧은 일정도 20분 높이로 그리므로 그만큼 자리를 차지한다
-  const bottom = (b: Block) => Math.max(b.end, b.start + 20);
-  for (const b of list) {
-    if (b.start >= until) close();
-    const used = new Set(group.filter((g) => bottom(g) > b.start).map((g) => g.col));
-    while (used.has(b.col)) b.col++;
-    group.push(b);
-    out.push(b);
-    until = Math.max(until, bottom(b));
+  const bottom = (b: Block) => Math.max(b.end, b.start + least);
+  const meet = (a: Block, b: Block) => a.start < bottom(b) && b.start < bottom(a);
+
+  const groups: Block[][] = [];
+  for (const b of all) {
+    const last = groups.at(-1);
+    if (last?.some((g) => meet(g, b) && b.start - g.start < TITLE)) last.push(b);
+    else groups.push([b]);
   }
-  close();
-  return out;
+  const placed: Block[] = [];
+  for (const group of groups) {
+    const under = placed.filter((p) => group.some((g) => meet(p, g)));
+    let from = 0, to = 100, layer = 0;
+    if (under.length) {
+      const gap = widestGap(under);
+      if (gap.to - gap.from >= 45) ({ from, to } = gap);
+      else {
+        const base = under.reduce((a, b) => (b.start > a.start || (b.start === a.start && b.width > a.width) ? b : a));
+        to = Math.min(100, ...under.filter((u) => u.left > base.left + 0.1).map((u) => u.left));
+        from = Math.max(base.left + 4, Math.min(base.left + STEP, to - 34));
+      }
+      layer = Math.max(...under.map((u) => u.layer)) + 1;
+    }
+    const cols: number[] = [];
+    for (const [i, b] of group.entries()) {
+      const used = group.slice(0, i).flatMap((g, j) => (meet(g, b) ? [cols[j]] : []));
+      let c = 0;
+      while (used.includes(c)) c++;
+      cols.push(c);
+    }
+    const n = Math.max(...cols) + 1, w = (to - from) / n;
+    group.forEach((b, i) => {
+      // 오른쪽이 비어 있으면 거기까지 넓힌다
+      let end = cols[i] + 1;
+      while (end < n && !group.some((g, j) => cols[j] === end && meet(g, b))) end++;
+      Object.assign(b, { left: from + cols[i] * w, width: (end - cols[i]) * w, layer });
+    });
+    for (const u of under) for (const b of group) {
+      if (meet(u, b) && b.left < u.left + u.width - 0.1 && b.left + b.width > u.left + 0.1) u.clear = Math.min(u.clear, b.start);
+    }
+    placed.push(...group);
+  }
+  return all;
+}
+
+function widestGap(blocks: Block[]) {
+  let best = { from: 0, to: 0 }, at = 0;
+  for (const b of [...blocks].sort((x, y) => x.left - y.left)) {
+    if (b.left - at > best.to - best.from) best = { from: at, to: b.left };
+    at = Math.max(at, b.left + b.width);
+  }
+  return 100 - at > best.to - best.from ? { from: at, to: 100 } : best;
 }
 
 export interface Span {
@@ -96,4 +138,12 @@ export function fit(all: Span[], columns: number, room: number) {
     return false;
   });
   return { shown, hidden };
+}
+
+/** 그날의 일정. 종일 일정이 먼저 온다. */
+export const onDay = (events: Occurrence[], d: Day) =>
+  spans(events, [d]).map((s) => s.o).sort((a, b) => +isBar(b) - +isBar(a) || a.start.localeCompare(b.start));
+export function timeOn(o: Occurrence, d: Day) {
+  if (isBar(o)) return '종일';
+  return `${clock(dayOf(o.start) < d ? 0 : minutesOf(o.start))}~${clock(dayOf(o.end) > d ? 1440 : minutesOf(o.end))}`;
 }

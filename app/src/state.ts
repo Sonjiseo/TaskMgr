@@ -8,7 +8,7 @@ import type { Category, Command, Data, EventInput, Occurrence, Scope, Settings, 
 import { morph, setMotion, transition } from './motion';
 
 export type View = 'month' | 'week' | 'day' | 'list';
-export type Tab = 'env' | 'cat' | 'tpl' | 'bin' | 'backup';
+export type Tab = 'env' | 'grid' | 'cat' | 'tpl' | 'bin' | 'backup';
 export interface Rect { left: number; top: number; right: number; bottom: number }
 
 /** 시간표 위에 떠 있는 미리보기. 끌고 있거나, 새 일정의 제목을 입력하는 동안 보인다. */
@@ -18,7 +18,9 @@ export interface Fly { x: number; y: number; title: string; color: string }
 
 export type Pop =
   | { kind: 'new'; key: number; day: Day; start: number; end: number; allDay: boolean; rect: Rect }
-  | { kind: 'show'; key: number; event: Occurrence; rect: Rect };
+  | { kind: 'show'; key: number; event: Occurrence; rect: Rect }
+  /** 월 보기의 `n개 더` */
+  | { kind: 'more'; key: number; day: Day; rect: Rect };
 export interface Editing { key: number; id: string | null; date: Day; input: EventInput }
 interface Snack { key: number; text: string; undo?: boolean; action?: { name: string; run: () => void } }
 interface Asking { key: number; verb: string; event: Occurrence; scopes: Scope[]; done: (s: Scope) => void }
@@ -250,6 +252,17 @@ export const compose = (input: EventInput) => set({ pop: null, ghost: null, edit
 
 const center = (): Rect => ({ left: innerWidth / 2 - 170, right: innerWidth / 2 - 180, top: innerHeight * 0.2, bottom: innerHeight * 0.2 });
 
+/** 미리보기의 위치. 화면 밖에 있으면 보이는 곳까지 시간표를 움직인다. */
+function ghostRect() {
+  const ghost = document.querySelector('.ghost'), cal = document.querySelector('#cal');
+  if (!ghost || !cal) return undefined;
+  const g = ghost.getBoundingClientRect(), c = cal.getBoundingClientRect();
+  const top = document.querySelector('.wh')?.getBoundingClientRect().bottom ?? c.top;
+  if (g.top < top) cal.scrollTop -= top - g.top + 24;
+  else if (g.bottom > c.bottom) cal.scrollTop += g.bottom - c.bottom + 24;
+  return ghost.getBoundingClientRect();
+}
+
 /** 새 일정 팝오버를 연다. 시간표에서는 그 자리에 미리보기를 남겨 둔다. */
 export function openNew(day: Day, start: number, end: number, allDay: boolean, rect?: Rect) {
   const { view, categories } = get();
@@ -257,7 +270,7 @@ export function openNew(day: Day, start: number, end: number, allDay: boolean, r
   const color = (categories.find((c) => c.visible) ?? categories[0]).color;
   // 미리보기의 위치를 바로 재야 하므로 먼저 그린다
   flushSync(() => set({ pop: null, ghost: grid ? { day, start, end, title: '새 일정', color, hold: true } : null }));
-  const at = rect ?? document.querySelector('.ghost')?.getBoundingClientRect() ?? center();
+  const at = rect ?? ghostRect() ?? document.querySelector(`[data-cell="${day}"]`)?.getBoundingClientRect() ?? center();
   set({ pop: { kind: 'new', key: nextKey(), day, start, end, allDay, rect: at } });
 }
 /** 지금부터 가장 가까운 30분 단위 시각 */
@@ -267,7 +280,7 @@ export function newEvent() {
   const t = dayOf(now);
   const day = view === 'month' || visibleDays(view, cur, settings).includes(t) ? t : cur;
   const start = slot();
-  openNew(day, start, start + 60, false, center());
+  openNew(day, start, start + 60, false);
 }
 export const closePop = () => set({ pop: null, ghost: null });
 
