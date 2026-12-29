@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>캘린더 사전 점검</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div><h1>캘린더 사전 점검</h1><p>사내 PC에서 캘린더에 필요한 기능이 되는지 확인합니다.</p></div>
+  <button id="copy" class="k">결과 복사</button>
+</header>
+<section id="me" aria-label="내 PC"></section>
+<main>
+  <section data-t="net">
+    <h2>동료 PC와 서로 접속</h2>
+    <p>동료 PC에서도 이 앱을 켠 뒤, 동료의 IP나 PC 이름을 입력하세요.</p>
+    <form id="nf"><input id="ip" placeholder="10.20.3.41" aria-label="동료의 IP 또는 PC 이름" autocomplete="off" spellcheck="false"><button class="k">접속 확인</button></form>
+    <div id="nr" role="status"></div>
+  </section>
+  <section data-t="tray">
+    <h2>창을 닫아도 계속 동작</h2>
+    <p>이 창을 닫고 동료에게 접속 확인을 눌러 달라고 하세요. 그 뒤 화면 오른쪽 아래 트레이 아이콘으로 다시 엽니다.</p>
+    <div id="tr" role="status"></div>
+  </section>
+  <section data-t="toast">
+    <h2>버튼이 있는 알림</h2>
+    <p>알림이 뜨면 두 버튼을 각각 눌러 보세요. 알림 센터로 넘어간 뒤에 눌러도 되는지 함께 확인합니다.</p>
+    <button id="tb">알림 띄우기</button>
+    <ul id="tl"></ul>
+  </section>
+  <section data-t="image">
+    <h2>이미지 붙여넣기</h2>
+    <p>화면을 캡처한 뒤(Win+Shift+S) 아래 칸을 누르고 Ctrl+V를 누르세요. 앱을 종료하고 다시 켰을 때도 남아 있어야 합니다.</p>
+    <div id="pz" tabindex="0" role="textbox" aria-label="이미지 붙여넣는 곳">여기를 누르고 붙여넣기</div>
+    <div id="ir" role="status"></div>
+    <div id="il"></div>
+  </section>
+  <section data-t="fx">
+    <h2>화면 효과</h2>
+    <p>시안에 쓴 효과를 이 PC가 지원하는지, 얼마나 부드러운지 잽니다.</p>
+    <button id="fb">측정하기</button>
+    <div id="fs" aria-hidden="true"></div>
+    <ul id="fl"></ul>
+  </section>
+  <section>
+    <h2>기록</h2>
+    <ol id="log"></ol>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

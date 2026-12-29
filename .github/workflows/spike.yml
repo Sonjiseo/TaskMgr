@@ -1,0 +1,41 @@
+name: 사전 점검 앱
+
+on:
+  push:
+    paths: ["spike/**", ".github/workflows/spike.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: spike
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            spike/src-tauri/target
+          key: spike-${{ runner.os }}-${{ hashFiles('spike/src-tauri/Cargo.lock') }}
+      - name: 테스트
+        run: cargo test --locked --tests --manifest-path src-tauri/Cargo.toml
+      - name: 설치 파일 만들기
+        run: npx --yes @tauri-apps/cli@2.13.1 build --ci -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calendar-check-windows
+          path: spike/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 30

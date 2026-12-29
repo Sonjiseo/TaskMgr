@@ -1,0 +1,43 @@
+[package]
+name = "calendar-check"
+version = "0.1.0"
+edition = "2021"
+description = "사내 캘린더를 만들기 전에 사내 PC 환경을 확인하는 앱"
+publish = false
+
+[lib]
+name = "calendar_check"
+
+[[bin]]
+name = "calendar-check"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"] }
+gethostname = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+local-ip-address = "0.6"
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+# ring은 Windows에서 추가 빌드 도구 없이 컴파일된다
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "macros", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.9"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

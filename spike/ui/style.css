@@ -1,0 +1,27 @@
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111112);--panel:light-dark(#f6f6f5,#19191b);--ink:light-dark(#141414,#f1f1ef);--mute:light-dark(#62625f,#a3a3a0);--line:light-dark(#e4e4e1,#2c2c2f);--field:light-dark(#8b8b87,#6d6d70);--ok:light-dark(#22703a,#6fcf8d);--no:light-dark(#c4281c,#ff7a6e)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Malgun Gothic","Noto Sans KR","Noto Sans CJK KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:22px 28px 16px}
+h1{margin:0;font-size:27px;letter-spacing:-.03em;line-height:1.25}h2{margin:0 0 4px;font-size:17px;padding-right:76px}
+p{margin:0;color:var(--mute)}
+button,input{font:inherit;color:inherit;height:40px;border-radius:8px}
+button{border:1px solid var(--line);background:none;padding:0 16px;font-weight:600;cursor:pointer;white-space:nowrap}
+button:hover{background:var(--panel)}button.k{background:var(--ink);color:var(--bg);border-color:var(--ink)}button.k:hover{opacity:.86}button:disabled{opacity:.45;cursor:default}
+input{flex:1;padding:0 12px;border:1px solid var(--field);background:var(--bg)}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#me{display:flex;flex-wrap:wrap;gap:6px 32px;background:var(--panel);padding:14px 28px;border-block:1px solid var(--line)}
+#me div{display:grid}#me span{font-size:13px;color:var(--mute)}#me b{font-size:18px;user-select:text}
+#me .bad{flex-basis:100%;color:var(--no);font-weight:600}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:0 40px;padding:6px 28px 40px}
+main section{position:relative;padding:20px 0;border-bottom:1px solid var(--line)}
+section[data-t]::after{content:"확인 전";position:absolute;right:0;top:20px;font-size:14px;font-weight:700;color:var(--mute)}
+section[data-s=ok]::after{content:"통과";color:var(--ok)}section[data-s=no]::after{content:"실패";color:var(--no)}section[data-s=part]::after{content:"일부 확인"}
+form{display:flex;gap:8px}form,section>button,#pz{margin-top:12px}
+.r{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin-top:12px}.r b{white-space:nowrap}
+.ok{color:var(--ok);font-weight:650}.no{color:var(--no);font-weight:650}
+ul,ol{margin:10px 0 0;padding:0;list-style:none}li{padding:3px 0}
+#pz{display:grid;place-items:center;height:76px;border:1.5px dashed var(--field);border-radius:10px;color:var(--mute);cursor:text}#pz:focus{border-color:var(--ink);color:var(--ink)}
+#il{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}#il img{height:72px;max-width:180px;object-fit:cover;border-radius:7px;outline:1px solid var(--line)}
+#fs{position:relative;height:44px;margin-top:10px;overflow:hidden}#fs i{position:absolute;width:26px;height:16px;border-radius:5px;background:#1f6fe0;box-shadow:0 4px 10px #0003}
+#log{max-height:210px;overflow:auto;font-size:14px;font-variant-numeric:tabular-nums}#log li{display:flex;gap:12px}#log span{color:var(--mute)}
+code{display:block;margin:6px 0;padding:9px 11px;border-radius:7px;background:var(--panel);font:13px/1.5 Consolas,monospace;user-select:text;word-break:break-all}
