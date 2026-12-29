@@ -759,6 +759,13 @@ test('할 일: 추가, 끌어서 배정, 끝내기, 고치기, 삭제', async ({
   await until(async () => assert.ok((await tasks()).find((t) => t.title === '책상 정리').done_at));
   await until(async () => assert.equal(await page.locator('#cal .ev.dn').count(), 1));
   assert.equal(await page.locator('.pop[open], .pop:popover-open').count(), 0);
+  // 주간보고에도 끝낸 일과 남은 일이 나뉘어 들어간다
+  await page.keyboard.press('r');
+  await page.waitForSelector('.rp .rt >> text=✓ 책상 정리');
+  await page.waitForSelector('.rp .rt >> text=□ 보고서 제출');
+  await shot('report-tasks');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
   // 눌러서 고친다
   await page.click('.tk:has-text("자료 조사") button');
   await page.fill('.pop [aria-label="할 일"]', '자료 정리');
