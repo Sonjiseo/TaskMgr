@@ -2,6 +2,7 @@ import { flushSync } from 'react-dom';
 import { create } from 'zustand';
 import { call } from './lib/api';
 import { addDays, addMonths, dayOf, daysFrom, isWeekend, minutesOf, monthStart, nowWall, today, wall, weekStart, diffDays, type Day, type Wall } from './lib/dates';
+import { paletteOf } from './lib/themes';
 import { everyDay } from './lib/repeat';
 import type { Category, Command, Data, EventInput, Occurrence, Scope, Settings, Template } from './lib/types';
 import { morph, setMotion, transition } from './motion';
@@ -49,7 +50,7 @@ interface State extends Data {
 const media = matchMedia('(prefers-color-scheme:dark)');
 export const useApp = create<State>(() => ({
   ready: false, broken: null, dark: media.matches, view: innerWidth < 640 ? 'day' : 'week', cur: today(), now: nowWall(),
-  settings: { theme: 'auto', accent: '#d92d20', shape: 'soft', motion: true, density: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18 },
+  settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18 },
   categories: [], counts: {}, events: [], trash: [], templates: [],
   pop: null, editing: null, asking: null, tab: null, picked: 'base', pickedTemplate: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
 }));
@@ -57,6 +58,8 @@ const get = useApp.getState;
 const set = useApp.setState;
 let serial = 0;
 export const nextKey = () => ++serial;
+
+export const usePalette = () => useApp((s) => paletteOf(s.settings, s.dark));
 
 // ---------- 보이는 날짜 ----------
 
@@ -172,8 +175,8 @@ export const undo = () => {
 export function saveSettings(patch: Partial<Settings>, at?: { x: number; y: number }) {
   const settings = { ...get().settings, ...patch };
   const update = () => set({ settings, dark: isDark(settings) });
-  if (patch.theme) transition('theme', update, at?.x, at?.y);
-  else if (patch.accent || patch.shape) transition('fade', update);
+  if (patch.theme || patch.design) transition('theme', update, at?.x, at?.y);
+  else if (patch.accent !== undefined || patch.shape) transition('fade', update);
   else update();
   setMotion(settings.motion);
   queue = queue.then(() => call({ cmd: 'set_settings', settings })).catch(fail);

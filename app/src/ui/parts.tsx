@@ -53,16 +53,18 @@ export function Seg<T extends string | number | boolean>({ label, value, options
   );
 }
 
-export function Colors({ value, onPick }: { value: string; onPick: (c: string) => void }) {
+/** `own`: 고르지 않았을 때 쓰는 테마의 색 */
+export function Colors({ value, onPick, own }: { value: string; onPick: (c: string) => void; own?: string }) {
   // 색 고르기 창에서 끄는 동안 계속 불리므로 멈춘 뒤에 한 번만 반영한다
   const wait = useRef(0);
   return (
     <div className="sw">
+      {own && <button type="button" className="own" aria-label="테마 기본 색" title="테마 기본 색" aria-pressed={!value} style={{ '--c': own, '--on': on(own) } as React.CSSProperties} onClick={() => onPick('')}>기본</button>}
       {PALETTE.map((c) => (
         <button key={c} type="button" aria-label={`색 ${c}`} aria-pressed={c === value} style={{ '--c': c, '--on': on(c) } as React.CSSProperties} onClick={() => onPick(c)} />
       ))}
       <label title="직접 고르기">
-        <input type="color" aria-label="색 직접 고르기" key={value} defaultValue={value} onChange={(e) => {
+        <input type="color" aria-label="색 직접 고르기" key={value} defaultValue={value || own} onChange={(e) => {
           const c = e.target.value;
           clearTimeout(wait.current);
           wait.current = window.setTimeout(() => onPick(c), 250);

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { contrast, PALETTE, tone } from './color';
+import { contrast, legible, on, PALETTE, tone } from './color';
 import { addDays, addMonths, diffDays, isDay, minutesBetween, wall, weekStart } from './dates';
 import { dayBlocks, fit, lastDay, spans } from './layout';
+import { THEMES } from './themes';
 import type { Occurrence } from './types';
 
 const o = (start: string, end: string, all_day = false): Occurrence => ({
@@ -58,10 +59,24 @@ describe('배치', () => {
   });
 });
 
-it('어떤 색을 골라도 글자가 읽힌다', () => {
-  const colors = [...PALETTE, '#ffffff', '#000000', '#ffff00', '#00ff00', '#0000ff', '#808080', '#777777', '#ff00ff'];
-  for (const c of colors) for (const s of ['soft', 'solid'] as const) for (const dark of [false, true]) {
-    const t = tone(c, s, dark);
-    expect(contrast(t.back, t.text), `${c} ${s} ${dark}`).toBeGreaterThanOrEqual(4.5);
-  }
+describe('테마', () => {
+  const palettes = THEMES.flatMap((t) => [t.light, t.dark].map((p) => ({ p, name: `${t.name} ${p.dark ? '다크' : '라이트'}` })));
+  it('어느 테마에서 어떤 색을 골라도 일정 글자가 읽힌다', () => {
+    const colors = [...PALETTE, '#ffffff', '#000000', '#ffff00', '#00ff00', '#0000ff', '#808080', '#777777', '#ff00ff'];
+    for (const { p, name } of palettes) for (const s of ['soft', 'solid', 'bar'] as const) for (const c of colors) {
+      const t = tone(c, s, p);
+      expect(contrast(t.back, t.text), `${name} ${c} ${s}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+  it.each(palettes)('$name: 글자와 선이 보인다', ({ p }) => {
+    for (const bg of [p.bg, p.panel, p.raise, p.hover]) {
+      expect.soft(contrast(p.ink, bg), `본문 ${bg}`).toBeGreaterThanOrEqual(6);
+      expect.soft(contrast(p.mute, bg), `보조 ${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+    expect.soft(contrast(p.field, p.raise), '입력칸 테두리').toBeGreaterThanOrEqual(3);
+    expect.soft(contrast(p.line, p.bg), '구분선').toBeGreaterThanOrEqual(1.2);
+    expect.soft(contrast(p.line2, p.bg), '격자선').toBeGreaterThanOrEqual(1.12);
+    expect.soft(contrast(legible(p.acc, p.bg, p.ink), p.bg), '강조 글자').toBeGreaterThanOrEqual(4.5);
+    expect.soft(contrast(on(p.acc), p.acc), '강조 위 글자').toBeGreaterThanOrEqual(4);
+  });
 });

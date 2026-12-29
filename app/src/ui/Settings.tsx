@@ -1,27 +1,28 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { call, inApp, openBackupDir, pickBackupDir } from '../lib/api';
-import { toneVars } from '../lib/color';
-import { clock, dayLabel, dayOf, minutesOf } from '../lib/dates';
+import { on, toneVars } from '../lib/color';
+import { clock, dayLabel, dayOf, minutesOf, today } from '../lib/dates';
 import { PALETTE } from '../lib/color';
+import { paletteOf, THEMES, type Theme } from '../lib/themes';
 import { repeatName } from '../lib/repeat';
 import { BASE_CATEGORY, type Backups, type Category, type Settings as S, type TrashItem } from '../lib/types';
 import { animate, moving } from '../motion';
-import { categoryOf, change, HOUR, purge, refresh, saveSettings, say, setCategory, useApp, type Tab } from '../state';
+import { categoryOf, change, HOUR, purge, refresh, saveSettings, say, setCategory, useApp, usePalette, type Tab } from '../state';
 import { Colors, Icon, Modal, Seg, Sure, useLast, useThumb } from './parts';
 import { whenText } from './Popover';
 import { Templates } from './Templates';
 
 const css = (v: Record<string, string | number>) => v as React.CSSProperties;
 
-function Card({ on, name, note, onPick, children }: { on: boolean; name: string; note: string; onPick: () => void; children: ReactNode }) {
+function Card({ on, name, note, onPick, children }: { on: boolean; name: string; note: string; onPick: (e: React.MouseEvent) => void; children: ReactNode }) {
   return <button type="button" className="card" aria-pressed={on} onClick={onPick}>{children}<span>{name}</span><small>{note}</small></button>;
 }
 
 function Env() {
-  const s = useApp((a) => a.settings), cats = useApp((a) => a.categories), dark = useApp((a) => a.dark);
+  const s = useApp((a) => a.settings), cats = useApp((a) => a.categories), dark = useApp((a) => a.dark), palette = usePalette();
   const shape = (v: S['shape']) => (
     <span className={`shp${v === 'bar' ? ' bar' : ''}`} aria-hidden="true">
-      {cats.slice(0, 3).map((c, i) => <span key={c.id} className="ev" style={toneVars(c.color, v, dark)}><b>{c.name}</b><small>{10 + i}:00</small></span>)}
+      {cats.slice(0, 3).map((c, i) => <span key={c.id} className="ev" style={toneVars(c.color, v, palette)}><b>{c.name}</b><small>{10 + i}:00</small></span>)}
     </span>
   );
   // 실제 간격을 60%로 줄여 보여준다
@@ -30,8 +31,8 @@ function Env() {
     return (
       <span className="dns" style={css({ '--h': `${h}px` })} aria-hidden="true">
         {Array.from({ length: Math.ceil(134 / h) }, (_, i) => <i key={i} style={{ top: i * h + 4 }}>{9 + i}</i>)}
-        <span className="ev" style={{ ...toneVars(a.color, s.shape, dark), top: 1, height: h - 2 }}><b>{a.name}</b></span>
-        <span className="ev" style={{ ...toneVars(b.color, s.shape, dark), top: h + 1, height: h * 1.5 - 2 }}><b>{b.name}</b></span>
+        <span className="ev" style={{ ...toneVars(a.color, s.shape, palette), top: 1, height: h - 2 }}><b>{a.name}</b></span>
+        <span className="ev" style={{ ...toneVars(b.color, s.shape, palette), top: h + 1, height: h * 1.5 - 2 }}><b>{b.name}</b></span>
       </span>
     );
   };
@@ -41,11 +42,28 @@ function Env() {
       {Array.from({ length: to - from + 1 }, (_, i) => <option key={i} value={from + i}>{from + i}시</option>)}
     </select>
   );
+  // 하루치 달력을 그 테마의 색과 모양으로 작게 그린다
+  const mini = (t: Theme) => {
+    const p = t[dark ? 'dark' : 'light'];
+    return (
+      <span className="thm" aria-hidden="true" style={css({ ...t.look, '--bg': p.bg, '--panel': p.panel, '--ink': p.ink, '--mute': p.mute, '--line': p.line, '--line2': p.line2, '--acc': p.acc, '--onacc': on(p.acc) })}>
+        <span className="mt"><b>{+today().slice(8)}</b><i /><i /></span>
+        <span className={`mc${t.shape === 'bar' ? ' bar' : ''}`}>
+          {cats.slice(0, 3).map((c, i) => <span key={c.id} className="ev" style={{ ...toneVars(c.color, t.shape, p), gridArea: ['1/1/3', '2/2/4', '3/1/5'][i] }}><b>{c.name}</b></span>)}
+        </span>
+      </span>
+    );
+  };
   return (
+    <>
+    <span className="lab">테마</span>
+    <div className="cards themes">
+      {THEMES.map((t) => <Card key={t.id} on={s.design === t.id} name={t.name} note={t.note} onPick={(e) => saveSettings({ design: t.id, shape: t.shape, accent: '' }, { x: e.clientX, y: e.clientY })}>{mini(t)}</Card>)}
+    </div>
     <div className="two">
       <div className="fl">
-        <div><span>테마</span><Seg label="테마" value={s.theme} options={[['auto', '시스템'], ['light', '라이트'], ['dark', '다크']]} onPick={(theme, e) => saveSettings({ theme }, { x: e.clientX, y: e.clientY })} /></div>
-        <div><span>강조색</span><Colors value={s.accent} onPick={(accent) => saveSettings({ accent })} /></div>
+        <div><span>밝기</span><Seg label="밝기" value={s.theme} options={[['auto', '시스템'], ['light', '라이트'], ['dark', '다크']]} onPick={(theme, e) => saveSettings({ theme }, { x: e.clientX, y: e.clientY })} /></div>
+        <div><span>강조색</span><Colors own={paletteOf(s, dark).acc} value={s.accent} onPick={(accent) => saveSettings({ accent })} /></div>
         <div><span>움직임</span><Seg label="움직임" value={s.motion} options={[[true, '부드럽게'], [false, '최소']]} onPick={(motion) => saveSettings({ motion })} /></div>
         <div><span>한 주의 시작</span><Seg label="한 주의 시작" value={s.first_day} options={[[1, '월요일'], [0, '일요일']]} onPick={(first_day) => saveSettings({ first_day })} /></div>
         <div><span>주말</span><Seg label="주말" value={s.weekend} options={[[true, '표시'], [false, '숨김']]} onPick={(weekend) => saveSettings({ weekend })} /></div>
@@ -69,11 +87,12 @@ function Env() {
         </div>
       </div>
     </div>
+    </>
   );
 }
 
 function CategoryForm({ c, index, count }: { c: Category; index: number; count: number }) {
-  const s = useApp((a) => a.settings), dark = useApp((a) => a.dark);
+  const s = useApp((a) => a.settings), palette = usePalette();
   const [name, setName] = useState(c.name);
   const wait = useRef(0);
   const latest = useRef(c);
@@ -104,8 +123,8 @@ function CategoryForm({ c, index, count }: { c: Category; index: number; count: 
       <div>
         <span className="lab">미리보기</span>
         <div className={`pv${s.shape === 'bar' ? ' bar' : ''}`}><div className="g2">
-          <div className="ev" style={toneVars(c.color, s.shape, dark)}><b>{shown}</b><small>10:00~11:00</small></div>
-          <div className="ev chip tl solo" style={{ ...toneVars(c.color, s.shape, dark), alignSelf: 'center' }}><i className="dot" /><small>10:00</small><b>{shown}</b></div>
+          <div className="ev" style={toneVars(c.color, s.shape, palette)}><b>{shown}</b><small>10:00~11:00</small></div>
+          <div className="ev chip tl solo" style={{ ...toneVars(c.color, s.shape, palette), alignSelf: 'center' }}><i className="dot" /><small>10:00</small><b>{shown}</b></div>
         </div></div>
       </div>
       {c.id === BASE_CATEGORY

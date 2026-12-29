@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BG, legible, on, toneVars } from '../lib/color';
+import { legible, on, toneVars } from '../lib/color';
 import { addMonths, dayLabel, dayOf, daysFrom, monthStart, parts, WEEKDAYS, weekday, weekStart } from '../lib/dates';
 import { keyOf } from '../lib/layout';
 import { repeatName } from '../lib/repeat';
+import { accentOf, paletteOf, themeOf } from '../lib/themes';
 import type { Scope } from '../lib/types';
 import { animate, moving } from '../motion';
-import { closePop, go, HOUR, hush, jump, newEvent, setCategory, setView, start, undo, useApp, visibleDays, type View } from '../state';
+import { closePop, go, HOUR, hush, jump, newEvent, setCategory, setView, start, undo, useApp, visibleDays, type View, usePalette } from '../state';
 import { Calendar } from './Calendar';
 import { cancelDrag, listen } from './drag';
 import { Editor } from './Editor';
@@ -130,9 +131,9 @@ function SnackBar() {
 }
 
 function Fly() {
-  const fly = useApp((s) => s.fly), settings = useApp((s) => s.settings), dark = useApp((s) => s.dark);
+  const fly = useApp((s) => s.fly), settings = useApp((s) => s.settings), palette = usePalette();
   if (!fly) return null;
-  return <div className="fly" style={{ ...toneVars(fly.color, settings.shape, dark), transform: `translate(${fly.x + 10}px,${fly.y + 8}px)` }}>{fly.title}</div>;
+  return <div className="fly" style={{ ...toneVars(fly.color, settings.shape, palette), transform: `translate(${fly.x + 10}px,${fly.y + 8}px)` }}>{fly.title}</div>;
 }
 
 function keys(e: KeyboardEvent) {
@@ -163,11 +164,17 @@ function keys(e: KeyboardEvent) {
 /** 설정을 CSS 변수로 옮긴다. */
 function useTokens() {
   const s = useApp((a) => a.settings), dark = useApp((a) => a.dark);
+  const applied = useRef<string[]>([]);
   useLayoutEffect(() => {
     const root = document.documentElement.style;
-    root.colorScheme = s.theme === 'auto' ? '' : s.theme;
+    const theme = themeOf(s.design), p = paletteOf(s, dark), acc = accentOf(s, dark);
+    root.colorScheme = dark ? 'dark' : 'light';
+    for (const k of applied.current) root.removeProperty(k);
+    applied.current = Object.keys(theme.look ?? {});
     const vars = {
-      '--acc': s.accent, '--acct': legible(s.accent, dark ? BG.dark : BG.light, dark ? '#ffffff' : '#000000'), '--onacc': on(s.accent),
+      ...theme.look,
+      '--bg': p.bg, '--panel': p.panel, '--raise': p.raise, '--ink': p.ink, '--mute': p.mute, '--line': p.line, '--line2': p.line2, '--field': p.field, '--hover': p.hover,
+      '--acc': acc, '--acct': legible(acc, p.bg, p.ink), '--onacc': on(acc),
       '--hh': `${HOUR[s.density]}px`, '--ws': `${s.work_start}`, '--we': `${s.work_end}`,
     };
     for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);

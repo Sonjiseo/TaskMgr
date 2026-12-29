@@ -160,7 +160,10 @@ pub struct TrashItem {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub design: Design,
+    /// 밝기
     pub theme: Theme,
+    /// 비어 있으면 테마의 색을 쓴다
     pub accent: String,
     pub shape: Shape,
     pub motion: bool,
@@ -179,6 +182,7 @@ macro_rules! choice {
         pub enum $name { #[default] $first $(, $rest)* }
     };
 }
+choice!(Design: Minimal, Vivid, Soft, Nord, Rose, Latte, Solar, Contrast);
 choice!(Theme: Auto, Light, Dark);
 choice!(Shape: Soft, Solid, Bar);
 choice!(Density: Normal, Cozy, Tight);
@@ -186,9 +190,10 @@ choice!(Density: Normal, Cozy, Tight);
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            design: Design::Minimal,
             theme: Theme::Auto,
-            accent: "#d92d20".into(),
-            shape: Shape::Soft,
+            accent: String::new(),
+            shape: Shape::Bar,
             motion: true,
             density: Density::Normal,
             first_day: 1,
@@ -201,7 +206,9 @@ impl Default for Settings {
 
 impl Settings {
     pub(crate) fn check(&self) -> Result<()> {
-        check_color(&self.accent)?;
+        if !self.accent.is_empty() {
+            check_color(&self.accent)?;
+        }
         if self.first_day > 1 || self.work_start >= self.work_end || self.work_end > 24 {
             return Err(Error::invalid("설정값이 올바르지 않습니다"));
         }

@@ -354,6 +354,23 @@ fn settings_are_checked_and_saved() {
 }
 
 #[test]
+fn old_default_look_becomes_the_new_default() {
+    let dir = Dir::new("old-settings");
+    let read = |json: &str| {
+        drop(dir.open());
+        let db = rusqlite::Connection::open(dir.0.join("calendar.db")).unwrap();
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('settings', ?1)", [json]).unwrap();
+        serde_json::to_value(dir.open().settings().unwrap()).unwrap()
+    };
+    let old = read(r##"{"theme":"dark","accent":"#d92d20","shape":"soft","motion":true,"density":"tight","first_day":0,"weekend":true,"work_start":9,"work_end":18}"##);
+    assert_eq!([&old["design"], &old["accent"], &old["shape"], &old["theme"], &old["density"]], ["minimal", "", "bar", "dark", "tight"]);
+    let chosen = read(r##"{"accent":"#0c7d79","shape":"solid"}"##);
+    assert_eq!([&chosen["accent"], &chosen["shape"]], ["#0c7d79", "solid"]);
+    let new = read(r##"{"design":"vivid","accent":"#d92d20","shape":"soft"}"##);
+    assert_eq!([&new["design"], &new["accent"], &new["shape"]], ["vivid", "#d92d20", "soft"]);
+}
+
+#[test]
 fn data_from_a_newer_version_is_not_touched() {
     let dir = Dir::new("newer");
     drop(dir.open());

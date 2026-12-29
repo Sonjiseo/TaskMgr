@@ -448,7 +448,20 @@ impl Store {
     pub fn settings(&self) -> Result<Settings> {
         let saved = db::meta(&self.db, "settings")?;
         // 읽을 수 없는 설정 때문에 앱이 열리지 않는 일은 없어야 한다
-        Ok(saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+        let Some(mut saved) = saved.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else {
+            return Ok(Settings::default());
+        };
+        // 테마가 생기기 전의 기본 색과 모양은 고른 것이 아니므로 새 기본값을 따르게 한다
+        if saved.get("design").is_none() {
+            if let Some(o) = saved.as_object_mut() {
+                for (key, old) in [("accent", "#d92d20"), ("shape", "soft")] {
+                    if o.get(key).is_some_and(|v| v == old) {
+                        o.remove(key);
+                    }
+                }
+            }
+        }
+        Ok(serde_json::from_value(saved).unwrap_or_default())
     }
 
     pub fn set_settings(&mut self, s: &Settings) -> Result<()> {

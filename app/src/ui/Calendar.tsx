@@ -2,19 +2,20 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toneVars } from '../lib/color';
 import { clock, dayLabel, dayOf, minutesOf, parts, WEEKDAYS, weekday, type Day } from '../lib/dates';
 import { dayBlocks, fit, isBar, keyOf, spans, type Block, type Span } from '../lib/layout';
+import type { Palette } from '../lib/themes';
 import type { Category, Occurrence, Settings } from '../lib/types';
-import { categoryOf, HOUR, setView, useApp, visibleDays } from '../state';
+import { categoryOf, HOUR, setView, useApp, usePalette, visibleDays } from '../state';
 import { startPress } from './drag';
 
 const LANE = 26;
 const describe = (o: Occurrence) =>
   `${dayLabel(dayOf(o.start))} ${o.all_day ? '종일' : `${clock(minutesOf(o.start))}부터 ${clock(minutesOf(o.end))}`} ${o.title}`;
 
-interface Look { categories: Category[]; settings: Settings; dark: boolean; lifted: string | null }
+interface Look { categories: Category[]; settings: Settings; palette: Palette; lifted: string | null }
 const useLook = (): Look => ({
-  categories: useApp((s) => s.categories), settings: useApp((s) => s.settings), dark: useApp((s) => s.dark), lifted: useApp((s) => s.lifted),
+  categories: useApp((s) => s.categories), settings: useApp((s) => s.settings), palette: usePalette(), lifted: useApp((s) => s.lifted),
 });
-const paint = (o: Occurrence, l: Look) => toneVars(categoryOf(l.categories, o.category_id).color, l.settings.shape, l.dark);
+const paint = (o: Occurrence, l: Look) => toneVars(categoryOf(l.categories, o.category_id).color, l.settings.shape, l.palette);
 
 const open = (o: Occurrence) => (e: React.MouseEvent) => startPress.click(o, e.currentTarget.getBoundingClientRect());
 
@@ -52,7 +53,7 @@ function Ghosts({ days, look }: { days: Day[]; look: Look }) {
   const w = 100 / days.length;
   return (
     <div className="ghosts">
-      <div className={`ghost${g.hold ? ' hold' : ''}`} style={{ ...toneVars(g.color, look.settings.shape, look.dark), left: `calc(${i * w}% + 2px)`, right: 'auto', width: `calc(${w}% - 5px)`, top: `calc(var(--hh)*${g.start / 60})`, height: `calc(var(--hh)*${(Math.min(g.end, 1440) - g.start) / 60})` }}>
+      <div className={`ghost${g.hold ? ' hold' : ''}`} style={{ ...toneVars(g.color, look.settings.shape, look.palette), left: `calc(${i * w}% + 2px)`, right: 'auto', width: `calc(${w}% - 5px)`, top: `calc(var(--hh)*${g.start / 60})`, height: `calc(var(--hh)*${(Math.min(g.end, 1440) - g.start) / 60})` }}>
         {g.title} {clock(g.start)}~{clock(g.end > 1440 ? g.end - 1440 : g.end)}
       </div>
     </div>

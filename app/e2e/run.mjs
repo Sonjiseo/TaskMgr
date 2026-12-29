@@ -284,8 +284,40 @@ test('환경설정이 저장되고 다시 열어도 유지된다', async ({ page
   await shot('settings-dark');
   await open();
   assert.equal(await page.locator('[data-col]').count(), 5);
-  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(17, 17, 18)');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(15, 15, 15)');
   await shot('week-dark');
+});
+
+test('테마를 바꾸면 색과 모양이 함께 바뀌고 유지된다', async ({ page, open, add, call, until, shot }) => {
+  for (const [i, [t, a, b, c]] of [['팀 회의', '04T10:00', '04T11:30', 'meet'], ['설계 문서', '05T13:00', '05T15:00', 'base'], ['제출', '06T11:00', '06T12:00', 'due'], ['코드 리뷰', '07T14:00', '07T15:00', 'todo'], ['점심', '08T12:00', '08T13:00', 'base'], ['회식', '08T18:30', '08T20:00', 'meet']].entries()) await add(t, a, b, { category_id: c, body: i ? '' : '메모' });
+  await add('교육', '07T00:00', '09T00:00', { all_day: true, category_id: 'todo' });
+  await open();
+  const set = async () => (await call({ cmd: 'load', from: '2027-01-01', to: '2027-01-02' })).settings;
+  assert.deepEqual(await set().then((s) => [s.design, s.accent, s.shape]), ['minimal', '', 'bar']);
+  const css = (k) => page.evaluate((k) => getComputedStyle(document.documentElement).getPropertyValue(k), k);
+  const themes = page.locator('.themes .card');
+  const n = await themes.count();
+  assert.equal(n, 8);
+  for (const mode of ['라이트', '다크']) for (let i = 0; i < n; i++) {
+    await page.click('[aria-label="설정"]');
+    await page.click(`.pane .seg button:text-is("${mode}")`);
+    await themes.nth(i).click();
+    await until(async () => assert.equal(await themes.nth(i).getAttribute('aria-pressed'), 'true'));
+    if (i === 0) await shot(`themes-${mode}`);
+    await page.click('.wide [aria-label="닫기"]');
+    await page.waitForTimeout(700);
+    await shot(`theme-${mode}-${i}`);
+  }
+  await until(async () => assert.deepEqual(await set().then((s) => [s.design, s.theme, s.shape]), ['contrast', 'dark', 'solid']));
+  assert.equal(await css('--re'), '3px');
+  // 강조색을 따로 고르면 그 색을 쓰고, 테마를 바꾸면 테마의 색으로 돌아간다
+  await page.click('[aria-label="설정"]');
+  await page.click('.pane [aria-label="색 #0c7d79"]');
+  await until(async () => assert.equal(await css('--acc'), '#0c7d79'));
+  await themes.nth(0).click();
+  await until(async () => assert.deepEqual([await css('--acc'), (await css('--re')).trim(), (await set()).accent], ['#ededed', '5px', '']));
+  await open();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(15, 15, 15)');
 });
 
 test('백업하고 복원한다', async ({ page, open, add, same, shot }) => {

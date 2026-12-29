@@ -40,7 +40,11 @@ export interface Template {
   body: string;
 }
 export interface Settings {
+  /** 색과 모양. `themes.ts`에 있다. */
+  design: 'minimal' | 'vivid' | 'soft' | 'nord' | 'rose' | 'latte' | 'solar' | 'contrast';
+  /** 밝기 */
   theme: 'auto' | 'light' | 'dark';
+  /** 비어 있으면 테마의 색을 쓴다 */
   accent: string;
   shape: 'soft' | 'solid' | 'bar';
   motion: boolean;
