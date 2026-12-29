@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use team_calendar::{
-    api, images,
+    api, holidays, images,
     share::{self, Share},
     Store,
 };
@@ -36,6 +36,14 @@ fn main() {
         let (status, text) = if *req.method() == Method::Post {
             let out = if req.url() == "/share" {
                 serde_json::from_slice(&body).map_err(|e| e.to_string()).and_then(|c| share.run(c))
+            } else if req.url() == "/holidays" {
+                let now = chrono::Utc::now().timestamp();
+                let lock = || store.lock().unwrap();
+                let from = lock().as_ref().unwrap().holiday_sources(now, true).unwrap();
+                let got = tokio::runtime::Runtime::new().unwrap().block_on(holidays::fetch(&from));
+                let done = got.is_some();
+                lock().as_mut().unwrap().keep_holidays(now, got).unwrap();
+                Ok(done.into())
             } else if req.url() == "/image" {
                 let store = store.lock().unwrap();
                 let store = store.as_ref().unwrap();

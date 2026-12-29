@@ -1,3 +1,4 @@
+import type { Holidays } from './holidays';
 import type { Day, Wall } from './dates';
 
 /** `src-tauri/src/model.rs`와 같은 모양 */
@@ -108,6 +109,12 @@ export interface Settings {
   remind_day: number;
   /** 빠른 입력을 여는 전역 단축키. 비어 있으면 쓰지 않는다 */
   hotkey: string;
+  holidays: boolean;
+  holiday_auto: boolean;
+  /** 회사에서 정한 공휴일 주소나 파일 */
+  holiday_from: string;
+  /** 본문의 기본 글꼴. 비어 있으면 Pretendard */
+  font: string;
   tray: boolean;
   autostart: boolean;
 }
@@ -119,6 +126,7 @@ export interface Data {
   tasks: Task[];
   trash: TrashItem[];
   templates: Template[];
+  holidays: Holidays;
 }
 export interface Backups {
   dir: string;
@@ -143,6 +151,8 @@ export type Command =
   | { cmd: 'delete_category'; id: string }
   | { cmd: 'add_template' | 'set_template'; template: Template }
   | { cmd: 'delete_template'; id: string }
+  | { cmd: 'set_holiday'; day: Day; name: string | null }
+  | { cmd: 'import_holidays'; text: string }
   | { cmd: 'set_settings'; settings: Settings }
   | { cmd: 'undo' | 'backups' | 'backup_now' }
   | { cmd: 'restore_backup'; name: string };

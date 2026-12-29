@@ -1,12 +1,16 @@
 import type { Editor } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
-import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { useEffect, useRef } from 'react';
+import { EditorContent, useEditor } from '@tiptap/react';
+import { useEffect, useRef, useState } from 'react';
 import { imageUrl, openLink, saveImage } from '../lib/api';
 import { clock, minutesOf, nowWall } from '../lib/dates';
-import { extensions, fromMarkdown, hashOf, looksLikeMarkdown, parseBody } from '../lib/rich';
+import { beyondMarkdown, extensions, fromMarkdown, hashOf, looksLikeMarkdown, parseBody, toSource } from '../lib/rich';
 import { say } from '../state';
-import { Icon } from './parts';
+import { Diagram } from './diagram';
+import { insertUml, Toolbar } from './Toolbar';
+
+// 글꼴 목록이 크므로 본문을 처음 보일 때 읽는다
+void import('../fonts.css');
 
 const TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 const pictures = (list?: FileList) => [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
@@ -76,11 +80,11 @@ export function useRich(body: string, onChange: (body: string) => void, placehol
     if (editor.isDestroyed) return;
     editor.view.focus();
     editor.view.pasteHTML(doc.body.innerHTML);
-    if (lost) say(`이미지 ${lost}개는 주소만 있어 넣지 못했습니다. 이미지를 따로 복사해 붙여넣으세요`);
+    if (lost) say(`이미지 ${lost}개를 넣지 못했습니다. 따로 복사해 붙여넣으세요`);
   });
 
   const editor = useEditor({
-    extensions: extensions(imageUrl, true, placeholder),
+    extensions: extensions(imageUrl, true, placeholder, Diagram),
     content: parseBody(body),
     editorProps: {
       attributes: { class: 'ed rt', role: 'textbox', 'aria-multiline': 'true', 'aria-label': '본문' },
@@ -112,6 +116,7 @@ export function useRich(body: string, onChange: (body: string) => void, placehol
           insertHtml(editor, doc, foreign);
           return true;
         }
+        if (/^\s*@start[a-z]+/.test(text) && !editor.isActive('codeBlock')) return insertUml(editor, text.replaceAll('\r\n', '\n').trim());
         if (html || !looksLikeMarkdown(text) || editor.isActive('codeBlock')) return false;
         const parsed = fromMarkdown(text);
         // 한 줄이면 쓰던 문장에 이어 붙인다
@@ -131,41 +136,34 @@ export function useRich(body: string, onChange: (body: string) => void, placehol
   return { editor, insertFiles, settled: () => jobs.current };
 }
 
-const TOOLS: [name: string, label: string, isOn: [string, object?], run: (e: Editor) => void][] = [
-  ['제목', '큰 제목', ['heading', { level: 1 }], (e) => e.chain().focus().toggleHeading({ level: 1 }).run()],
-  ['소제목', '소제목', ['heading', { level: 2 }], (e) => e.chain().focus().toggleHeading({ level: 2 }).run()],
-  ['B', '굵게 (Ctrl B)', ['bold'], (e) => e.chain().focus().toggleBold().run()],
-  ['I', '기울임 (Ctrl I)', ['italic'], (e) => e.chain().focus().toggleItalic().run()],
-  ['목록', '글머리 목록', ['bulletList'], (e) => e.chain().focus().toggleBulletList().run()],
-  ['1.', '번호 목록', ['orderedList'], (e) => e.chain().focus().toggleOrderedList().run()],
-  ['체크', '체크리스트', ['taskList'], (e) => e.chain().focus().toggleTaskList().run()],
-  ['인용', '인용', ['blockquote'], (e) => e.chain().focus().toggleBlockquote().run()],
-  ['코드', '코드 블록', ['codeBlock'], (e) => e.chain().focus().toggleCodeBlock().run()],
-  ['표', '표 넣기', ['table'], (e) => { if (!e.isActive('table')) e.chain().focus().insertTable({ rows: 3, cols: 3 }).run(); }],
-];
-const TABLE: [string, (e: Editor) => void][] = [
-  ['행 추가', (e) => e.chain().focus().addRowAfter().run()], ['열 추가', (e) => e.chain().focus().addColumnAfter().run()],
-  ['행 삭제', (e) => e.chain().focus().deleteRow().run()], ['열 삭제', (e) => e.chain().focus().deleteColumn().run()],
-  ['표 삭제', (e) => e.chain().focus().deleteTable().run()],
-];
-
 export function RichEditor({ rich: { editor, insertFiles } }: { rich: ReturnType<typeof useRich> }) {
   const file = useRef<HTMLInputElement>(null);
-  const active = useEditorState({ editor, selector: ({ editor: e }) => TOOLS.map(([, , on]) => e.isFocused && e.isActive(...on)) });
-  // 단추를 눌러도 본문의 선택 영역이 풀리지 않게 한다
-  const hold = (e: React.PointerEvent) => e.preventDefault();
+  /** 마크다운 원문으로 고치는 동안의 글. 고치는 대로 본문에 반영한다 */
+  const [raw, setRaw] = useState<string | null>(null);
+  const [lossy, setLossy] = useState(false);
+  const toggle = () => {
+    if (raw !== null) {
+      setRaw(null);
+      requestAnimationFrame(() => editor.commands.focus('end'));
+      return;
+    }
+    setLossy(beyondMarkdown(editor.getJSON()));
+    setRaw(toSource(editor.getJSON()));
+  };
   return (
     <div className="rich">
-      <div className="bar2" role="toolbar" aria-label="서식" onPointerDown={hold} onMouseDown={(e) => e.preventDefault()}>
-        {TOOLS.map(([name, label, , run], i) => (
-          <button key={name} type="button" aria-label={label} title={label} aria-pressed={active[i]} style={name === 'I' ? { fontStyle: 'italic' } : undefined} onClick={() => run(editor)}>{name}</button>
-        ))}
-        <button type="button" aria-label="이미지 넣기" title="이미지 넣기" onClick={() => file.current!.click()}><Icon name="img" size={18} /></button>
-        <button type="button" aria-label="지금 시각 넣기 (Alt T)" title="지금 시각 넣기 (Alt T)" onClick={() => stamp(editor)}><Icon name="clock" size={18} /></button>
-        {active[9] && <span className="tbl">{TABLE.map(([name, run]) => <button key={name} type="button" onClick={() => run(editor)}>{name}</button>)}</span>}
-      </div>
+      <Toolbar editor={editor} raw={raw !== null} onRaw={toggle} onImage={() => file.current!.click()} onStamp={() => stamp(editor)} />
       <input ref={file} type="file" accept={TYPES.join()} multiple hidden aria-label="이미지 파일" onChange={(e) => { e.stopPropagation(); insertFiles(editor, pictures(e.target.files ?? undefined)); e.target.value = ''; }} />
-      <EditorContent editor={editor} />
+      {raw !== null && (
+        <div className="ed raw">
+          {lossy && <p className="sm">원문을 고치면 정렬과 합친 칸은 풀립니다</p>}
+          <textarea autoFocus aria-label="마크다운 원문" spellCheck={false} value={raw} onChange={(e) => {
+            setRaw(e.target.value);
+            editor.commands.setContent({ type: 'doc', content: fromMarkdown(e.target.value) }, { emitUpdate: true });
+          }} />
+        </div>
+      )}
+      <EditorContent editor={editor} hidden={raw !== null} />
     </div>
   );
 }
@@ -174,7 +172,7 @@ export function RichEditor({ rich: { editor, insertFiles } }: { rich: ReturnType
 export function RichView({ body }: { body: string }) {
   const editor = useEditor({
     editable: false,
-    extensions: extensions(imageUrl, false),
+    extensions: extensions(imageUrl, false, undefined, Diagram),
     content: parseBody(body),
     editorProps: { attributes: { class: 'rt' }, handleDOMEvents: { click: (_, e) => onLink(e, false), auxclick: (_, e) => onLink(e, false) } },
   });

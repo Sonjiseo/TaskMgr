@@ -3,6 +3,7 @@
 pub mod api;
 mod backup;
 mod db;
+pub mod holidays;
 pub mod images;
 mod model;
 pub mod remind;

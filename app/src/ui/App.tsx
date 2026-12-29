@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { legible, on, toneVars } from '../lib/color';
 import { dayOf, parts, WEEKDAYS, weekday } from '../lib/dates';
 import { onAsk, snooze, type Ask } from '../lib/api';
+import { fontCss } from '../lib/fonts';
 import { keyOf } from '../lib/layout';
 import { repeatName } from '../lib/repeat';
 import { accentOf, paletteOf, themeOf } from '../lib/themes';
@@ -93,11 +94,25 @@ function AskScope() {
   );
 }
 
+const KEYS: [string, [string, string][]][] = [
+  ['달력', [['N', '새 일정'], ['T', '오늘'], ['← →', '이전, 다음'], ['M W D L', '월, 주, 일, 목록'], ['K', '할 일'], ['R', '주간보고'], ['Ctrl K', '검색, 빠른 입력'], ['Ctrl Z', '되돌리기']]],
+  ['본문', [['Ctrl B I U', '굵게, 기울임, 밑줄'], ['Alt T', '지금 시각'], ['Ctrl V', '캡처 붙여넣기'], ['Ctrl 클릭', '링크 열기'], ['# 빈칸', '제목'], ['- 빈칸', '목록'], ['[ ] 빈칸', '체크리스트'], ['```plantuml', '다이어그램']]],
+];
+function Help() {
+  const open = useApp((s) => s.help), close = () => useApp.setState({ help: false });
+  return (
+    <Modal open={open} label="단축키" className="help" onClose={close}>
+      <div className="dh2"><h2>단축키</h2><button className="ib" aria-label="닫기" onClick={close}><Icon name="x" /></button></div>
+      <div className="db">{KEYS.map(([name, list]) => <section key={name}><h3>{name}</h3><dl>{list.map(([k, what]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{what}</dd></div>)}</dl></section>)}</div>
+    </Modal>
+  );
+}
+
 /** 대화상자가 열려 있으면 바깥은 누를 수 없으므로 그 안에 그린다. */
 function SnackBar() {
   const snack = useApp((s) => s.snack);
   const last = useLast(snack);
-  useApp((s) => [s.tab, s.editing, s.asking, s.noting, s.reporting, s.finding].map(Boolean).join());
+  useApp((s) => [s.tab, s.editing, s.asking, s.noting, s.reporting, s.finding, s.help].map(Boolean).join());
   const [host, setHost] = useState<Element>(document.body);
   useLayoutEffect(() => {
     const top = [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body;
@@ -158,6 +173,7 @@ function keys(e: KeyboardEvent) {
     return undo();
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.shiftKey && e.code === 'Slash') return useApp.setState({ help: true });
   // 한글 입력 상태에서도 되도록 글자가 아니라 자판 위치로 본다
   const run: Record<string, () => void> = {
     KeyN: newEvent, KeyT: toToday, KeyM: () => setView('month'), KeyW: () => setView('week'), KeyD: () => setView('day'), KeyL: () => setView('list'), KeyR: openReport, KeyK: toggleSide,
@@ -182,7 +198,8 @@ function useTokens() {
     const vars = {
       ...theme.look,
       '--bg': p.bg, '--panel': p.panel, '--raise': p.raise, '--ink': p.ink, '--mute': p.mute, '--line': p.line, '--line2': p.line2, '--field': p.field, '--hover': p.hover,
-      '--acc': acc, '--acct': legible(acc, p.bg, p.ink), '--onacc': on(acc),
+      '--acc': acc, '--acct': legible(acc, p.bg, p.ink), '--hol': [p.bg, p.panel, p.raise].reduce((c, b) => legible(c, b, p.ink), p.dark ? '#ff7a70' : '#d92d20'), '--onacc': on(acc),
+      '--bf': fontCss(s.font) ?? 'inherit',
       '--hh': `${HOUR[s.density]}px`, '--ws': `${s.work_start}`, '--we': `${s.work_end}`,
     };
     for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
@@ -210,7 +227,7 @@ export function App() {
     return (
       <div className="broken" role="alert">
         <h1>일정을 열지 못했습니다</h1><pre>{broken}</pre>
-        <p className="sm">데이터는 지워지지 않았습니다. 앱을 다시 실행해도 계속되면 위 내용을 담당자에게 알려 주세요.</p>
+        <p className="sm">데이터는 그대로 있습니다. 계속되면 위 내용을 담당자에게 알려 주세요.</p>
         <button className="btn k" onClick={() => void start()}>다시 시도</button>
       </div>
     );
@@ -234,7 +251,7 @@ export function App() {
         <Side />
         <Calendar />
         {tasks && <Tasks />}
-        <footer className="foot">N 새 일정 · T 오늘 · M 월 · W 주 · D 일 · L 목록 · K 할 일 · R 주간보고 · Ctrl K 검색 · ← → 이동 · Ctrl Z 되돌리기</footer>
+        <footer className="foot"><button onClick={() => useApp.setState({ help: true })}>단축키 <kbd>?</kbd></button></footer>
       </div>
       <Popover />
       <Editor />
@@ -243,6 +260,7 @@ export function App() {
       <Palette />
       <Settings />
       <AskScope />
+      <Help />
       <SnackBar />
       <Fly />
     </>

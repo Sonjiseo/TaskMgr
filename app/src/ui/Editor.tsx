@@ -136,12 +136,11 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
           </div>
         </div>
         <RichEditor rich={rich} />
-        <p className="sm" style={{ marginTop: 8 }}># 제목, - 목록, [ ] 체크, **굵게**처럼 입력하면 바로 서식이 됩니다. 링크는 Ctrl을 누르고 눌러 엽니다.</p>
       </div>
       <div className="ft">
         {asking ? (
           <>
-            <b>저장하지 않은 내용이 있습니다.</b><span className="sp" />
+            <b>저장하지 않았습니다</b><span className="sp" />
             <button type="button" className="btn o" onClick={close}>버리고 닫기</button>
             <button type="button" className="btn k" autoFocus onClick={keep}>계속 편집</button>
           </>

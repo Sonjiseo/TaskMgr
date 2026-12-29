@@ -63,7 +63,7 @@ function Form({ t }: { t: Template }) {
             options={[...DURATIONS, ...(DURATIONS.some(([m]) => m === v.minutes) ? [] : [[v.minutes, `${v.minutes}분`] as [number, string]])].map(([value, name]) => ({ value, name }))} /></div>
       </div>
       <div><span className="lab">본문</span><RichEditor rich={rich} /></div>
-      <p className="sm">제목에 {'{날짜}'}를 넣으면 일정 날짜로 바뀝니다. 고친 내용은 바로 저장되고, 이미 만든 일정은 바뀌지 않습니다.</p>
+      <p className="sm">제목에 {'{날짜}'}는 일정 날짜로 바뀝니다. 자동 저장</p>
       <div className="en act">
         <button className="btn k" onClick={use}>이 템플릿으로 일정 만들기</button>
         <button className="btn o" onClick={async () => { await rich.settled(); flush(); void add({ ...now.current, name: `${now.current.name} 사본`.slice(0, 30) }); }}>복제</button>
@@ -86,7 +86,7 @@ export function Templates() {
         ))}
         <button className="ad1" onClick={() => add({ id: '', name: '새 템플릿', title: '', category_id: cats[0].id, minutes: 60, body: '' })}><Icon name="plus" size={18} />템플릿 추가</button>
       </div>
-      {t ? <Form key={t.id} t={t} /> : <div className="none"><p>템플릿이 없습니다.<br />회의록처럼 자주 쓰는 형식을 만들어 두면 일정을 만들 때 불러올 수 있습니다.</p></div>}
+      {t ? <Form key={t.id} t={t} /> : <div className="none"><p>템플릿이 없습니다</p></div>}
     </div>
   );
 }

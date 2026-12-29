@@ -62,7 +62,7 @@ impl Store {
     }
 
     /// 변경 하나를 실행한다. 실패하면 아무것도 바뀌지 않고, 성공하면 한 번에 되돌릴 수 있다.
-    fn change<T>(&mut self, edit: Option<String>, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+    pub(crate) fn change<T>(&mut self, edit: Option<String>, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
         let same = edit.is_some() && edit == self.last_edit;
         let tx = self.db.transaction()?;
         db::begin_step(&tx, same)?;

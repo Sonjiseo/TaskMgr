@@ -1,7 +1,8 @@
 import { flushSync } from 'react-dom';
 import { create } from 'zustand';
-import { call, share } from './lib/api';
+import { call, onHolidays, share } from './lib/api';
 import { addDays, addMonths, minutesBetween, dayOf, daysFrom, isWeekend, minutesOf, monthStart, nowWall, today, wall, weekStart, diffDays, type Day, type Wall } from './lib/dates';
+import { holidayOf, NONE } from './lib/holidays';
 import { paletteOf } from './lib/themes';
 import { placed } from './lib/layout';
 import { everyDay } from './lib/repeat';
@@ -9,7 +10,7 @@ import type { Category, Command, Data, EventInput, Occurrence, Scope, Settings, 
 import { morph, setMotion, transition } from './motion';
 
 export type View = 'month' | 'week' | 'day' | 'list';
-export type Tab = 'env' | 'grid' | 'alert' | 'share' | 'cat' | 'tpl' | 'bin' | 'backup';
+export type Tab = 'env' | 'grid' | 'alert' | 'share' | 'hol' | 'cat' | 'tpl' | 'bin' | 'backup';
 export interface Rect { left: number; top: number; right: number; bottom: number }
 
 /** 시간표 위에 떠 있는 미리보기. 끌고 있거나, 새 일정의 제목을 입력하는 동안 보인다. */
@@ -45,6 +46,8 @@ interface State extends Data {
   reporting: boolean;
   /** 검색과 빠른 입력 */
   finding: boolean;
+  /** 단축키 안내 */
+  help: boolean;
   /** 할 일 목록을 펼쳤는지 */
   side: boolean;
   tab: Tab | null;
@@ -63,9 +66,9 @@ interface State extends Data {
 const media = matchMedia('(prefers-color-scheme:dark)');
 export const useApp = create<State>(() => ({
   ready: false, broken: null, dark: media.matches, view: innerWidth < 640 ? 'day' : 'week', cur: today(), now: nowWall(),
-  settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18, remind: 10, remind_day: -540, hotkey: '', tray: true, autostart: true },
-  categories: [], counts: {}, events: [], tasks: [], trash: [], templates: [],
-  pop: null, editing: null, asking: null, noting: null, reporting: false, finding: false, side: JSON.parse(localStorage.getItem('tasks') ?? 'null') ?? innerWidth >= 1500, tab: null, picked: 'base', pickedTemplate: null, sharing: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
+  settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18, remind: 10, remind_day: -540, hotkey: '', holidays: true, holiday_auto: true, holiday_from: '', font: '', tray: true, autostart: true },
+  categories: [], counts: {}, events: [], tasks: [], trash: [], templates: [], holidays: NONE,
+  pop: null, editing: null, asking: null, noting: null, reporting: false, finding: false, help: false, side: JSON.parse(localStorage.getItem('tasks') ?? 'null') ?? innerWidth >= 1500, tab: null, picked: 'base', pickedTemplate: null, sharing: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
 }));
 const get = useApp.getState;
 const set = useApp.setState;
@@ -73,6 +76,12 @@ let serial = 0;
 export const nextKey = () => ++serial;
 
 export const usePalette = () => useApp((s) => paletteOf(s.settings, s.dark));
+
+/** 그날의 공휴일 이름을 알려 주는 함수. 표시를 껐으면 아무것도 돌려주지 않는다. */
+export function useHoliday() {
+  const h = useApp((s) => s.holidays), shown = useApp((s) => s.settings.holidays);
+  return (d: Day) => (shown ? holidayOf(h, d) : undefined);
+}
 
 // ---------- 보이는 날짜 ----------
 
@@ -386,6 +395,8 @@ export async function copyShared(o: Occurrence) {
 setInterval(() => { if (!document.hidden && get().ready) readSharing().catch(() => {}); }, 3000);
 
 // ---------- 바깥 변화 ----------
+
+onHolidays(() => { if (!get().lifted) load((u) => u()).catch(() => {}); });
 
 media.addEventListener('change', () => set((s) => ({ dark: isDark(s.settings) })));
 setInterval(() => {

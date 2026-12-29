@@ -4,7 +4,7 @@ import { clock, dayLabel, dayOf, minutesOf, parts, WEEKDAYS, weekday, type Day }
 import { dayBlocks, fit, isBar, keyOf, onDay, spans, timeOn, type Block, type Span } from '../lib/layout';
 import type { Palette } from '../lib/themes';
 import type { Category, Occurrence, Settings } from '../lib/types';
-import { categoryOf, finishTask, HOUR, nextKey, note, setView, useApp, usePalette, visibleDays } from '../state';
+import { categoryOf, finishTask, HOUR, nextKey, note, setView, useApp, useHoliday, usePalette, visibleDays } from '../state';
 import { startPress } from './drag';
 
 /** 띠 한 줄의 높이. 월 보기의 칸이 낮으면 촘촘하게 놓는다. */
@@ -77,7 +77,7 @@ function Ghosts({ days, look }: { days: Day[]; look: Look }) {
 
 function Week({ days, events, look }: { days: Day[]; events: Occurrence[]; look: Look }) {
   const now = useApp((s) => s.now);
-  const drop = useApp((s) => s.dropDay);
+  const drop = useApp((s) => s.dropDay), holiday = useHoliday();
   const bars = useMemo(() => spans(events.filter(isBar), days), [events, days]);
   const n = days.length, t = dayOf(now);
   const lanes = Math.max(0, ...bars.map((b) => b.lane + 1));
@@ -87,8 +87,8 @@ function Week({ days, events, look }: { days: Day[]; events: Occurrence[]; look:
         <div className="g">
           <span />
           {days.map((d) => (
-            <button key={d} className={`dh${d === t ? ' t' : ''}`} aria-label={`${dayLabel(d)} 하루 보기`} onClick={() => setView('day', d)}>
-              <b>{parts(d).d}</b>{WEEKDAYS[weekday(d)]}
+            <button key={d} className={`dh${d === t ? ' t' : ''}${holiday(d) ? ' hd1' : ''}`} aria-label={`${dayLabel(d)} ${holiday(d) ?? ''} 하루 보기`} onClick={() => setView('day', d)}>
+              <b>{parts(d).d}</b>{WEEKDAYS[weekday(d)]}{holiday(d) && <em title={holiday(d)}>{holiday(d)}</em>}
             </button>
           ))}
         </div>
@@ -114,7 +114,7 @@ function Week({ days, events, look }: { days: Day[]; events: Occurrence[]; look:
 
 function Month({ days, events, look, height, cur }: { days: Day[]; events: Occurrence[]; look: Look; height: number; cur: Day }) {
   const t = useApp((s) => dayOf(s.now));
-  const drop = useApp((s) => s.dropDay);
+  const drop = useApp((s) => s.dropDay), holiday = useHoliday();
   const n = look.settings.weekend ? 7 : 5;
   const weeks = Array.from({ length: days.length / n }, (_, i) => days.slice(i * n, i * n + n));
   const inner = (Math.max(height, 480) - 37) / weeks.length - 35;
@@ -129,7 +129,7 @@ function Month({ days, events, look, height, cur }: { days: Day[]; events: Occur
           <div className="r" key={week[0]}>
             {week.map((d) => (
               <div key={d} data-cell={d} className={`cell${d.slice(0, 7) !== cur.slice(0, 7) ? ' out' : ''}${d === t ? ' t' : ''}${drop === d ? ' drop' : ''}`}>
-                <button className="d" aria-label={`${dayLabel(d)} 하루 보기`} onClick={(e) => { e.stopPropagation(); setView('day', d); }}>{parts(d).d}</button>
+                <span className={holiday(d) ? 'hd1' : undefined}><button className="d" aria-label={`${dayLabel(d)} ${holiday(d) ?? ''} 하루 보기`} onClick={(e) => { e.stopPropagation(); setView('day', d); }}>{parts(d).d}</button>{holiday(d) && <em title={holiday(d)}>{holiday(d)}</em>}</span>
               </div>
             ))}
             <div className="lay">
@@ -146,18 +146,19 @@ function Month({ days, events, look, height, cur }: { days: Day[]; events: Occur
 }
 
 function List({ days, events, look }: { days: Day[]; events: Occurrence[]; look: Look }) {
-  const t = useApp((s) => dayOf(s.now));
+  const t = useApp((s) => dayOf(s.now)), holiday = useHoliday();
   const rows = days.map((d) => ({
     d,
     list: onDay(events, d),
-  })).filter((r) => r.list.length);
-  if (!rows.length) return <div className="li"><p className="empty">2주 동안 일정이 없습니다. N을 눌러 새 일정을 만드세요.</p></div>;
+  })).filter((r) => r.list.length || holiday(r.d));
+  if (!rows.length) return <div className="li"><p className="empty">2주 동안 일정이 없습니다</p></div>;
   return (
     <div className="li">
       {rows.map(({ d, list }) => (
         <section key={d} className={d === t ? 't' : ''}>
-          <div className="n"><b>{parts(d).d}</b>{WEEKDAYS[weekday(d)]}</div>
+          <div className={`n${holiday(d) ? ' hd1' : ''}`}><b>{parts(d).d}</b>{WEEKDAYS[weekday(d)]}</div>
           <div>
+            {holiday(d) && <p className="hn">{holiday(d)}</p>}
             {list.map((o) => (
               <button key={keyOf(o)} className="lr" data-k={keyOf(o)} data-d={d} style={paint(o, look)} aria-label={describe(o)} onClick={open(o)}>
                 {o.task ? <Tick o={o} /> : <i className="dot" />}<span>{timeOn(o, d)}</span><b className={`${o.body ? 'nt' : ''}${done(o)}`} style={{ fontWeight: 600 }}>{o.title}</b>

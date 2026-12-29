@@ -2,6 +2,7 @@ import type { JSONContent } from '@tiptap/core';
 import { clock, dayLabel, dayOf, hoursText, minutesBetween, minutesOf, shortRange, type Day, type Wall } from './dates';
 import { isBar, lastDay } from './layout';
 import { parseBody } from './rich';
+import { isUml } from './uml';
 import type { Category, Occurrence } from './types';
 
 /** 고른 일정을 한 장으로 정리한다. 화면과 상관없는 계산만 있다. */
@@ -38,10 +39,11 @@ export const sorted = (list: Entry[], order: Order) =>
   [...list].sort((a, b) => (a.sort.localeCompare(b.sort) || a.title.localeCompare(b.title)) * (order === 'asc' ? 1 : -1));
 
 const plain = (n: JSONContent): string => (n.type === 'hardBreak' ? ' ' : (n.text ?? n.content?.map(plain).join('') ?? ''));
-/** 본문의 글을 한 줄씩. 체크한 항목에는 표시를 붙인다. 이미지와 표는 뺀다. */
+/** 본문의 글을 한 줄씩. 체크한 항목에는 표시를 붙인다. 이미지, 표, 다이어그램은 뺀다. */
 export function linesOf(body: string): string[] {
   const out: string[] = [];
   const walk = (n: JSONContent, mark = '') => {
+    if (n.type === 'codeBlock' && isUml(n.attrs?.language, plain(n))) return;
     if (n.type === 'table' || n.type === 'image') return;
     if (n.type === 'taskItem') mark = n.attrs?.checked ? '✓ ' : '□ ';
     if (n.type === 'paragraph' || n.type === 'heading' || n.type === 'codeBlock') {

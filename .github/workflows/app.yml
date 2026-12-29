@@ -33,7 +33,7 @@ jobs:
       - name: 화면 테스트
         run: npm test
       - name: 핵심 로직 테스트
-        run: cargo test --locked --test store --test share --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --lib --test store --test share --manifest-path src-tauri/Cargo.toml
       - name: 설치 파일 만들기
         run: npm run tauri -- build --ci -- --locked
       - uses: actions/upload-artifact@v4

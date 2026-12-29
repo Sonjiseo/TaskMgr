@@ -25,6 +25,10 @@ export function onAsk(run: (a: Ask) => void) {
   take();
   return () => void off.then((f) => f());
 }
+/** 공휴일을 받아 온다. 받지 못하면 `false` */
+export const updateHolidays = async (): Promise<boolean> => (inApp ? invoke('update_holidays') : (await fetch(`${DEV}/holidays`, { method: 'POST' })).json());
+/** 뒤에서 공휴일을 새로 받았을 때 */
+export const onHolidays = (run: () => void) => { if (inApp) void listen('holidays', run); };
 export const snooze = (alert: Alert) => invoke<void>('snooze', { alert });
 export const testAlert = () => invoke<void>('test_alert');
 /** 단축키와 자동 시작을 저장된 설정에 맞추고, 되지 않은 이유를 돌려준다 */

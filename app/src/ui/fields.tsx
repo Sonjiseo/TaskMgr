@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { addDays, addMonths, clock, dayLabel, daysFrom, dayOf, dayText, hoursText, minutesOf, monthStart, parseDay, parseTime, parts, wall, WEEKDAYS, weekStart, type Day } from '../lib/dates';
 import { animate } from '../motion';
-import { useApp } from '../state';
+import { useApp, useHoliday } from '../state';
 import { Icon } from './parts';
 
 /**
  * 입력칸 아래에 뜨는 판. 브라우저의 popover로 띄워 대화상자 위에도 보이고 잘리지 않는다.
  * 판을 눌러도 입력칸의 커서가 유지되므로, 입력칸을 떠나면 닫으면 된다.
  */
-function Drop({ anchor, children, ...rest }: { anchor: React.RefObject<HTMLElement | null>; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
+export function Drop({ anchor, children, ...rest }: { anchor: React.RefObject<HTMLElement | null>; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current!;
@@ -34,7 +34,7 @@ function Drop({ anchor, children, ...rest }: { anchor: React.RefObject<HTMLEleme
 /** 한 달 달력 */
 export function MonthGrid({ at, onPick, mark }: { at: Day; onPick: (d: Day) => void; mark: (d: Day) => string }) {
   const first = useApp((s) => s.settings.first_day), now = useApp((s) => dayOf(s.now));
-  const [month, setMonth] = useState(monthStart(at));
+  const [month, setMonth] = useState(monthStart(at)), holiday = useHoliday();
   const grid = useRef<HTMLDivElement>(null);
   useEffect(() => setMonth(monthStart(at)), [at]);
   const p = parts(month);
@@ -54,8 +54,8 @@ export function MonthGrid({ at, onPick, mark }: { at: Day; onPick: (d: Day) => v
       <div className="mini" ref={grid}>
         {Array.from({ length: 7 }, (_, i) => <i key={i}>{WEEKDAYS[(first + i) % 7]}</i>)}
         {daysFrom(weekStart(month, first), 42).map((d) => (
-          <button key={d} type="button" aria-label={dayLabel(d)} onClick={() => onPick(d)}
-            className={`${d.slice(0, 7) !== month.slice(0, 7) ? 'out ' : ''}${mark(d)}${d === now ? ' today' : ''}`}>{parts(d).d}</button>
+          <button key={d} type="button" aria-label={[dayLabel(d), holiday(d)].filter(Boolean).join(' ')} title={holiday(d)} onClick={() => onPick(d)}
+            className={`${d.slice(0, 7) !== month.slice(0, 7) ? 'out ' : ''}${mark(d)}${d === now ? ' today' : ''}${holiday(d) ? ' hd1' : ''}`}>{parts(d).d}</button>
         ))}
       </div>
     </>

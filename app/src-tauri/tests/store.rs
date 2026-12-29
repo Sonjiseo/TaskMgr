@@ -518,7 +518,7 @@ fn first_version_data_is_upgraded() {
     s.delete_category("due").unwrap();
     drop(s);
     let old = |path: PathBuf| {
-        rusqlite::Connection::open(path).unwrap().execute_batch("DROP TABLE templates; DROP TABLE tasks; ALTER TABLE events DROP COLUMN remind; ALTER TABLE events DROP COLUMN private; PRAGMA user_version = 1;").unwrap();
+        rusqlite::Connection::open(path).unwrap().execute_batch("DROP TABLE templates; DROP TABLE tasks; DROP TABLE holidays; ALTER TABLE events DROP COLUMN remind; ALTER TABLE events DROP COLUMN private; PRAGMA user_version = 1;").unwrap();
     };
     old(dir.0.join("calendar.db"));
     let mut s = dir.open();
@@ -650,4 +650,42 @@ fn 알림은_때가_되면_한_번만_나오고_놓친_것은_끝나기_전까�
     // 종일 일정은 당일 오전 9시
     assert_eq!(r.due(&mut s, at("2027-01-06T08:59")).unwrap().len(), 0);
     assert_eq!(r.due(&mut s, at("2027-01-06T09:00")).unwrap()[0].text, "오늘 종일");
+}
+
+#[test]
+fn holidays_can_be_edited_imported_and_undone() {
+    let dir = Dir::new("holidays");
+    let mut s = dir.open();
+    let mine = |s: &Store| s.holidays().unwrap().mine.iter().map(|(d, n)| format!("{d} {n}")).collect::<Vec<_>>();
+    s.set_holiday(d("2027-01-04"), Some(" 창립기념일 ")).unwrap();
+    s.set_holiday(d("2027-01-01"), Some("")).unwrap();
+    assert_eq!(mine(&s), ["2027-01-01 ", "2027-01-04 창립기념일"]);
+    assert_eq!(s.import_holidays("2027-01-04,회사 휴무\n2027-01-05,회사 휴무").unwrap(), 2);
+    assert_eq!(mine(&s), ["2027-01-01 ", "2027-01-04 회사 휴무", "2027-01-05 회사 휴무"]);
+    assert!(s.undo().unwrap());
+    assert_eq!(mine(&s), ["2027-01-01 ", "2027-01-04 창립기념일"]);
+    s.set_holiday(d("2027-01-04"), None).unwrap();
+    assert_eq!(mine(&s), ["2027-01-01 "]);
+    assert!(s.import_holidays("엉뚱한 파일").is_err());
+}
+
+#[test]
+fn holidays_are_fetched_weekly_and_kept_when_offline() {
+    let dir = Dir::new("holiday-fetch");
+    let mut s = dir.open();
+    let (day, now) = (86400, 1_800_000_000);
+    let due = |s: &Store, at| s.holiday_sources(at, false).unwrap().len();
+    assert_eq!(due(&s, now), 1);
+    s.keep_holidays(now, Some(("구글 캘린더".into(), [(d("2027-01-04"), "임시공휴일".to_owned())].into()))).unwrap();
+    assert_eq!([due(&s, now + 6 * day), due(&s, now + 7 * day)], [0, 1]);
+    // 받지 못해도 전에 받은 것은 남고, 하루 뒤에 다시 해 본다
+    s.keep_holidays(now + 7 * day, None).unwrap();
+    let f = s.holidays().unwrap().fetched;
+    assert_eq!((f.days.len(), f.failed, f.at), (1, true, Some(now)));
+    assert_eq!([due(&s, now + 7 * day + 3600), due(&s, now + 8 * day)], [0, 1]);
+    // 회사에서 정한 곳을 먼저 쓰고, 끄면 아무 데도 접속하지 않는다
+    s.set_settings(&Settings { holiday_from: r"\\서버\공휴일.csv".into(), ..Default::default() }).unwrap();
+    assert_eq!(s.holiday_sources(now + 9 * day, false).unwrap()[0], r"\\서버\공휴일.csv");
+    s.set_settings(&Settings { holiday_auto: false, ..Default::default() }).unwrap();
+    assert_eq!(due(&s, now + 99 * day), 0);
 }

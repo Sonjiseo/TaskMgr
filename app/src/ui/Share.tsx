@@ -32,7 +32,6 @@ export function Peers() {
           <button className="ib" aria-label={`${s.name} 설정`} onClick={open}><Icon name="dots" size={18} /></button>
         </div>
       ))}
-      {!sharing.sources.length && !asks && <p className="sm" style={{ padding: '0 6px' }}>동료의 일정을 함께 볼 수 있습니다</p>}
     </>
   );
 }
@@ -55,7 +54,7 @@ function Grants({ v, done }: { v: Viewer; done: () => void }) {
           <Select label={`${c.name} 공개 범위`} value={g[c.id] ?? ''} options={LEVELS} onPick={(l) => setG(Object.fromEntries(Object.entries({ ...g, [c.id]: l }).filter(([, x]) => x)) as Record<string, Level>)} />
         </div>
       ))}
-      <p className="sm">전체는 장소, 본문, 이미지까지 보냅니다. 할 일과, ‘공유하지 않음’으로 표시한 일정은 보내지 않습니다.</p>
+      <p className="sm">‘전체’는 장소와 본문까지 보입니다. 할 일과 ‘공유하지 않음’ 일정은 보이지 않습니다.</p>
       <div className="w">
         <button className="btn k" disabled={none} onClick={() => void save()}>{v.active ? '저장' : '승인'}</button>
         {v.active ? <button className="btn" onClick={done}>취소</button> : <button className="btn o" onClick={() => void shareChange({ cmd: 'remove_viewer', id: v.id }, '거절했습니다')}>거절</button>}
@@ -73,7 +72,7 @@ function ViewerRow({ v, sharing }: { v: Viewer; sharing: Sharing }) {
     return (
       <section className="pc ask">
         <h4>{v.name} 님의 구독 요청</h4>
-        <p className="sm">{ip}에서 {ago(v.asked_at)}. 이 번호가 상대 화면의 번호와 같은지 메신저나 전화로 확인하세요.</p>
+        <p className="sm">{ip}에서 {ago(v.asked_at)}. 상대 화면의 번호와 같은지 확인하세요.</p>
         <p className="code" aria-label={`확인 번호 ${[...v.code].join(' ')}`}>{v.code}</p>
         <Grants v={v} done={() => {}} />
       </section>
@@ -102,8 +101,8 @@ function SourceRow({ s }: { s: Source }) {
         <Sure label={`${s.name} 삭제`} confirm="받은 일정까지 삭제" onSure={() => void shareChange({ cmd: 'remove_source', id: s.id }, '삭제했습니다')}>삭제</Sure>
       </div>
       {pick && <Colors value={s.color} onPick={(color) => void setSource(s, { color })} />}
-      {s.state === 'waiting' ? <><p className="sm">상대가 승인하면 일정이 보입니다. 상대 화면에 나온 번호가 이 번호와 같아야 합니다.</p><p className="code" aria-label={`확인 번호 ${[...s.code].join(' ')}`}>{s.code}</p></>
-        : <p className="sm">{s.state === 'ended' ? '상대가 요청을 거절했거나 공유를 끝냈습니다. 받은 일정은 지웠습니다' : `일정 ${s.count}개, ${ago(s.synced_at)}에 받음`}</p>}
+      {s.state === 'waiting' ? <><p className="sm">상대가 같은 번호를 확인하고 승인하면 일정이 보입니다.</p><p className="code" aria-label={`확인 번호 ${[...s.code].join(' ')}`}>{s.code}</p></>
+        : <p className="sm">{s.state === 'ended' ? '공유가 끝나 받은 일정을 지웠습니다' : `일정 ${s.count}개, ${ago(s.synced_at)}에 받음`}</p>}
       {s.error && <p className="err">{s.error}</p>}
     </section>
   );
@@ -120,7 +119,7 @@ export function ShareTab() {
   };
   const request = async () => {
     setBusy(true);
-    if (await setup() && (await shareChange({ cmd: 'request', addr }, '요청했습니다. 상대가 승인하면 일정이 보입니다')) !== undefined) setAddr('');
+    if (await setup() && (await shareChange({ cmd: 'request', addr }, '구독을 요청했습니다')) !== undefined) setAddr('');
     setBusy(false);
   };
   const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => say('주소를 복사했습니다'), () => say('복사하지 못했습니다'));
@@ -141,14 +140,14 @@ export function ShareTab() {
       {sharing.trouble && <p className="err" role="alert">{sharing.trouble}</p>}
       {sharing.on && !sharing.trouble && (
         <>
-          <p className="sm">동료에게 아래 주소 가운데 하나를 알려 주세요. Windows가 네트워크 접근을 물으면 허용해야 합니다.</p>
+          <p className="sm">이 주소를 동료에게 알려 주세요. Windows가 물으면 접근을 허용하세요.</p>
           <div className="w">{mine.map((a) => <button key={a} className="btn o" title="복사" onClick={() => copy(a)}>{a}</button>)}</div>
         </>
       )}
       {sharing.on && <div className="po"><span className="sm">포트</span><input className="in" aria-label="포트" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))} onBlur={() => void setup()} /></div>}
       {sharing.viewers.map((v) => <ViewerRow key={v.id} v={v} sharing={sharing} />)}
       {sharing.on && !sharing.viewers.length && <p className="sm">아직 요청이 없습니다.</p>}
-      <p className="sm">공유를 끝내면 상대 PC가 다음에 접속할 때 받은 일정이 지워집니다. 그 전에는 상대가 받은 내용을 계속 볼 수 있습니다.</p>
+      {sharing.viewers.some((v) => v.active) && <p className="sm">끝내도 상대 PC가 다시 접속하기 전까지는 받은 일정이 남아 있습니다.</p>}
     </div>
   );
 }

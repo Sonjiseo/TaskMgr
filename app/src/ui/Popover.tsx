@@ -37,7 +37,7 @@ function Show({ event: o }: { event: Occurrence }) {
         {o.owner && <div><Icon name="people" size={17} /><span>{o.owner_name}{o.category && `, ${o.category}`}</span></div>}
         {o.location && <div><Icon name="pin" size={17} />{/^https?:\/\//i.test(o.location) ? <button className="lk" onClick={() => void openLink(o.location).catch((e) => say(String(e)))}>{o.location}</button> : <span>{o.location}</span>}</div>}
       </div>
-      {o.body ? <RichView body={o.body} /> : !o.owner && <button className="addn" onClick={() => note(o)}>이 일정에서 있었던 일을 기록하세요</button>}
+      {o.body ? <RichView body={o.body} /> : !o.owner && <button className="addn" onClick={() => note(o)}>기록 추가</button>}
       {o.owner ? <div className="acts"><button ref={main} className="btn o" onClick={() => { closePop(); void copyShared(o); }}>내 일정으로 복사</button></div> : <div className="acts">
         <button ref={main} className="btn k" onClick={() => note(o)}>기록</button>
         <button className="btn o" onClick={() => edit(o)}>편집</button>

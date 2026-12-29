@@ -9,7 +9,7 @@ import { RichEditor, useRich } from './Rich';
 
 /** 하루 동안 열어 두고 이어 쓰는 기록 창. 저장 단추 없이 쓰는 대로 저장한다. */
 function Page({ event, closing }: { event: Occurrence; closing: React.RefObject<(() => Promise<Occurrence>) | undefined> }) {
-  const [state, setState] = useState<{ text: string; bad?: boolean }>({ text: '쓰는 대로 저장됩니다' });
+  const [state, setState] = useState<{ text: string; bad?: boolean }>({ text: '자동 저장' });
   const now = useRef(event);
   const pending = useRef<string | null>(null);
   const timer = useRef(0);
@@ -33,7 +33,7 @@ function Page({ event, closing }: { event: Occurrence; closing: React.RefObject<
     setState((s) => (s.bad ? s : { text: '저장 중' }));
     clearTimeout(timer.current);
     timer.current = window.setTimeout(flush, 600);
-  }, '있었던 일을 이어서 적으세요. 캡처는 Ctrl V, 지금 시각은 Alt T');
+  }, '있었던 일을 적으세요');
   closing.current = async () => {
     await rich.settled();
     await flush();
@@ -51,7 +51,7 @@ function Page({ event, closing }: { event: Occurrence; closing: React.RefObject<
     <>
       <div className="scr"><div className="paper">
         <h2><i className="dot" style={{ '--ec': colorOf(event) } as React.CSSProperties} />{event.title}</h2>
-        <p className="sm">{whenText(event)}{event.location && `, ${event.location}`}{!!event.task && '. 할 일의 기록입니다'}{event.rrule && '. 반복 일정이지만 이 날짜에만 기록됩니다'}</p>
+        <p className="sm">{whenText(event)}{event.location && `, ${event.location}`}{event.rrule && ', 이 날짜에만 기록'}</p>
         <RichEditor rich={rich} />
       </div></div>
       <div className="ft">
@@ -79,7 +79,7 @@ export function Note() {
     } catch {
       if (failed.current === noting) return useApp.setState({ noting: null });
       failed.current = noting;
-      say('저장하지 못했습니다. 내용을 복사해 두고 한 번 더 누르면 저장하지 않고 닫습니다');
+      say('저장하지 못했습니다. 한 번 더 누르면 저장하지 않고 닫습니다');
     }
   };
   return (

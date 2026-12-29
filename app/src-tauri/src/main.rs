@@ -21,7 +21,7 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 use team_calendar::{
     api::{self, Command},
-    images,
+    holidays, images,
     remind::{Alert, Reminder},
     share::{self, Share, SharedStore as Shared},
     Settings, Store,
@@ -79,6 +79,25 @@ async fn open_link(app: AppHandle, url: String) -> Result<(), String> {
         return Err("열 수 없는 링크입니다".into());
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// 공휴일을 받아 온다. 받지 못하면 `false`를 돌려주고 가진 것을 계속 쓴다.
+#[tauri::command]
+async fn update_holidays(store: State<'_, Shared>) -> Result<bool, String> {
+    refresh_holidays(store.inner(), true).await.map(|done| done == Some(true))
+}
+
+/// 받을 때가 아니었으면 `None`
+async fn refresh_holidays(store: &Shared, force: bool) -> Result<Option<bool>, String> {
+    let now = || chrono::Utc::now().timestamp();
+    let from = with(store, |s| s.holiday_sources(now(), force))?;
+    if from.is_empty() {
+        return Ok(None);
+    }
+    let got = holidays::fetch(&from).await;
+    let done = got.is_some();
+    with(store, |s| s.keep_holidays(now(), got))?;
+    Ok(Some(done))
 }
 
 /// 화면이 처리할 일. 창이 아직 없을 수 있으므로 담아 두고 화면이 가져가게 한다.
@@ -310,7 +329,7 @@ fn main() {
                 out.respond(res.body(body).expect("올바른 응답"));
             });
         })
-        .invoke_handler(tauri::generate_handler![call, share_call, pick_backup_dir, open_backup_dir, save_image, open_link, take_asks, apply_system, snooze, test_alert])
+        .invoke_handler(tauri::generate_handler![call, share_call, pick_backup_dir, open_backup_dir, save_image, open_link, update_holidays, take_asks, apply_system, snooze, test_alert])
         .on_window_event(|w, e| {
             // 창을 닫아도 트레이에 남아 알림을 계속한다
             if let WindowEvent::CloseRequested { api, .. } = e {
@@ -369,10 +388,14 @@ fn main() {
             if !std::env::args().any(|a| a == HIDDEN) {
                 show(&handle);
             }
+            let to_ui = handle.clone();
             watch_reminders(handle);
             std::thread::spawn(move || loop {
                 if let Err(e) = with(&store, Store::housekeeping) {
                     eprintln!("정리와 백업 실패: {e}");
+                }
+                if let Ok(Some(true)) = tauri::async_runtime::block_on(refresh_holidays(&store, false)) {
+                    let _ = to_ui.emit("holidays", ());
                 }
                 std::thread::sleep(Duration::from_secs(30 * 60));
             });

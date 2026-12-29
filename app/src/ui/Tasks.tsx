@@ -105,7 +105,7 @@ export function Tasks() {
         <input className="in" aria-label="할 일 추가" placeholder="금요일까지 보고서" value={text} autoComplete="off" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.nativeEvent.isComposing && e.preventDefault()} />
       </form>
       {groups.map(([name, list]) => list.length > 0 && <section key={name}><h3>{name}</h3>{list.map((t) => <Row key={t.id} t={t} today={today} />)}</section>)}
-      {!open.length && <p className="sm" style={{ padding: '14px 6px' }}>남은 할 일이 없습니다. 위에 적으면 추가되고, 달력으로 끌면 시간이 배정됩니다.</p>}
+      {!open.length && <p className="sm" style={{ padding: '14px 6px' }}>남은 할 일이 없습니다</p>}
       {done.length > 0 && <section><button className="more2" aria-expanded={all} onClick={() => setAll(!all)}><Icon name={all ? 'up' : 'down'} size={16} />끝낸 일 {done.length}개</button>{all && done.map((t) => <Row key={t.id} t={t} today={today} />)}</section>}
     </aside>
   );

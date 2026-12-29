@@ -10,6 +10,7 @@ import { categoryOf, change, note, say, useApp } from '../state';
 import { DateField, Select } from './fields';
 import { Icon, Modal, Seg } from './parts';
 import { RichView } from './Rich';
+import { drawn } from '../lib/uml';
 
 const close = () => useApp.setState({ reporting: false });
 /** A4 세로에서 여백을 뺀 크기(CSS 픽셀) */
@@ -58,10 +59,11 @@ function Body() {
   const copy = async () => {
     const md = toMarkdown(doc), html = paper.current!.querySelector('.rt')!.cloneNode(true) as HTMLElement;
     // 이미지는 이 앱 안에서만 열리는 주소라서 붙여넣은 곳에서 깨진다
+    html.querySelectorAll('.uml').forEach((u) => u.replaceWith('(다이어그램)'));
     html.querySelectorAll('img').forEach((i) => i.replaceWith('(이미지)'));
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html.innerHTML], { type: 'text/html' }), 'text/plain': new Blob([md], { type: 'text/plain' }) })]);
-      say('서식까지 복사했습니다. 메일이나 문서에 붙여넣으세요');
+      say('서식까지 복사했습니다');
     } catch {
       say('복사하지 못했습니다');
     }
@@ -89,9 +91,15 @@ function Body() {
       }
       setZoom(z);
     };
-    const t = setTimeout(fit, 60);
+    const t = setTimeout(() => { fit(); void drawn().then(() => setTimeout(fit, 60)); }, 60);
     return () => clearTimeout(t);
   }, [sheet, body]);
+  const print = async () => {
+    // 다이어그램이 다 그려지고 한 장에 맞춘 뒤에 인쇄한다
+    await drawn();
+    await new Promise((r) => setTimeout(r, 120));
+    window.print();
+  };
   const keep = async () => {
     const day = to < today ? to : today;
     const input = { category_id: categoryOf(useApp.getState().categories, 'due').id, title, location: '', body, all_day: true, start: wall(day), end: wall(addDays(day, 1)), rrule: null, repeat_until: null, remind: -1,
@@ -140,7 +148,7 @@ function Body() {
                 </section>
               );
             })}
-            {!list.length && <p className="sm" style={{ padding: '24px 8px' }}>이 기간에는 일정이 없습니다.</p>}
+            {!list.length && <p className="sm" style={{ padding: '24px 8px' }}>일정이 없습니다</p>}
           </div>
         </div>
         <div className="prv">
@@ -149,14 +157,14 @@ function Body() {
             <Seg label="묶기" value={group} options={[['day', '날짜별'], ['category', '카테고리별']]} onPick={setGroup} />
           </div>
           <div className="pap" ref={paper} tabIndex={0} role="region" aria-label="보고서 미리보기">
-            {picked.length ? <RichView body={body} /> : <p className="sm">왼쪽에서 넣을 일정을 고르세요.</p>}
+            {picked.length ? <RichView body={body} /> : <p className="sm">넣을 일정을 고르세요</p>}
           </div>
           <div className="ft">
             <button className="btn k" disabled={!picked.length} onClick={copy}>복사</button>
             <button className="btn" disabled={!picked.length} onClick={copyMarkdown}>마크다운 복사</button>
-            <button className="btn" disabled={!picked.length} onClick={() => window.print()}><Icon name="print" size={18} />인쇄, PDF</button>
+            <button className="btn" disabled={!picked.length} onClick={() => void print()}><Icon name="print" size={18} />인쇄, PDF</button>
             <span className="sp" />
-            <button className="btn" disabled={!picked.length} onClick={() => void keep()}>일정으로 저장하고 고치기</button>
+            <button className="btn" disabled={!picked.length} onClick={() => void keep()}>일정으로 저장</button>
           </div>
         </div>
       </div>

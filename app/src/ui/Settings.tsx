@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { applySystem, call, inApp, openBackupDir, pickBackupDir, testAlert } from '../lib/api';
 import { on, toneVars } from '../lib/color';
 import { clock, dayLabel, dayOf, minutesOf, today } from '../lib/dates';
+import { FONTS } from '../lib/fonts';
 import { PALETTE } from '../lib/color';
 import { paletteOf, THEMES, type Theme } from '../lib/themes';
 import { repeatName } from '../lib/repeat';
@@ -9,6 +10,7 @@ import { BASE_CATEGORY, type Backups, type Category, type Settings as S, type Tr
 import { animate, moving } from '../motion';
 import { categoryOf, change, HOUR, purge, refresh, saveSettings, say, setCategory, useApp, usePalette, type Tab } from '../state';
 import { Select } from './fields';
+import { HolidayTab } from './Holidays';
 import { RemindSelect } from './Remind';
 import { ShareTab } from './Share';
 import { Colors, Icon, Modal, Seg, Sure, useLast, useThumb } from './parts';
@@ -50,13 +52,14 @@ function Env() {
       <div className="fl">
         <div><span>밝기</span><Seg label="밝기" value={s.theme} options={[['auto', '시스템'], ['light', '라이트'], ['dark', '다크']]} onPick={(theme, e) => saveSettings({ theme }, { x: e.clientX, y: e.clientY })} /></div>
         <div><span>강조색</span><Colors own={paletteOf(s, dark).acc} value={s.accent} onPick={(accent) => saveSettings({ accent })} /></div>
+        <div><span>본문 글꼴</span><Select label="본문 글꼴" value={s.font || FONTS[0].id} onPick={(f) => saveSettings({ font: f === FONTS[0].id ? '' : f })} options={FONTS.map((f) => ({ value: f.id, name: f.name, note: f.note }))} /></div>
         <div><span>움직임</span><Seg label="움직임" value={s.motion} options={[[true, '부드럽게'], [false, '최소']]} onPick={(motion) => saveSettings({ motion })} /></div>
       </div>
       <div>
         <span className="lab">일정 모양</span>
         <div className="cards">
-          {([['soft', '옅은 채움', '글자가 편안함'], ['solid', '채움', '색이 또렷함'], ['bar', '막대', '가장 차분함']] as const).map(([v, name, note]) => (
-            <Card key={v} on={s.shape === v} name={name} note={note} onPick={() => saveSettings({ shape: v })}>{shape(v)}</Card>
+          {([['soft', '옅은 채움'], ['solid', '채움'], ['bar', '막대']] as const).map(([v, name]) => (
+            <Card key={v} on={s.shape === v} name={name} onPick={() => saveSettings({ shape: v })}>{shape(v)}</Card>
           ))}
         </div>
       </div>
@@ -114,12 +117,10 @@ function Alerts() {
     <div className="fl al">
       <div><span>일정 알림</span><RemindSelect label="일정 알림" base={false} allDay={false} value={s.remind} onPick={(m) => saveSettings({ remind: m! })} /></div>
       <div><span>종일 일정과 기한 알림</span><RemindSelect label="종일 일정 알림" base={false} allDay value={s.remind_day} onPick={(m) => saveSettings({ remind_day: m! })} /></div>
-      <p className="sm">일정마다 따로 바꿀 수 있습니다. 절전에서 깨어나면 놓친 알림 가운데 아직 끝나지 않은 일정만 알립니다.</p>
       {inApp && <div><button className="btn o" onClick={() => void testAlert()}>알림 시험</button></div>}
-      <div><span>빠른 입력 단축키</span><Select label="빠른 입력 단축키" value={s.hotkey} onPick={(hotkey) => system({ hotkey })} options={[...HOTKEYS.map((k) => ({ value: k, name: k.replaceAll('+', ' ') })), { value: '', name: '쓰지 않음' }]} /></div>
-      <p className="sm">다른 프로그램을 쓰는 중에도 이 단축키로 한 줄 입력을 엽니다.</p>
-      <label className="chk"><input type="checkbox" className="ck" checked={s.tray} onChange={(e) => saveSettings({ tray: e.target.checked })} />창을 닫아도 트레이에 남아 알림과 공유를 계속하기</label>
-      <label className="chk"><input type="checkbox" className="ck" checked={s.autostart} onChange={(e) => system({ autostart: e.target.checked })} />Windows에 로그인할 때 자동으로 시작하기</label>
+      <div><span>빠른 입력 단축키 <small className="sm">다른 프로그램에서도 열림</small></span><Select label="빠른 입력 단축키" value={s.hotkey} onPick={(hotkey) => system({ hotkey })} options={[...HOTKEYS.map((k) => ({ value: k, name: k.replaceAll('+', ' ') })), { value: '', name: '쓰지 않음' }]} /></div>
+      <label className="chk"><input type="checkbox" className="ck" checked={s.tray} onChange={(e) => saveSettings({ tray: e.target.checked })} />창을 닫아도 트레이에서 계속 실행</label>
+      <label className="chk"><input type="checkbox" className="ck" checked={s.autostart} onChange={(e) => system({ autostart: e.target.checked })} />로그인할 때 자동 시작</label>
     </div>
   );
 }
@@ -165,8 +166,8 @@ function CategoryForm({ c, index, count }: { c: Category; index: number; count: 
         </div></div>
       </div>
       {c.id === BASE_CATEGORY
-        ? <p className="sm">기본 카테고리는 지울 수 없습니다. 다른 카테고리를 지우면 그 안의 일정이 여기로 옮겨집니다.</p>
-        : <div>{exposed > 0 && <p className="sm" style={{ marginBottom: 8 }}>기본 카테고리를 동료 {exposed}명에게 공유하고 있어, 이 카테고리를 지우면 옮겨진 일정도 보이게 됩니다.</p>}<button className="btn o" onClick={() => { pending.current = null; useApp.setState({ picked: BASE_CATEGORY }); void change({ cmd: 'delete_category', id: c.id }, `‘${c.name}’ 카테고리를 지우고 일정은 기본 카테고리로 옮겼습니다`); }}><Icon name="bin" size={18} />카테고리 삭제</button></div>}
+        ? <p className="sm">다른 카테고리를 지우면 그 일정이 여기로 옮겨집니다.</p>
+        : <div>{exposed > 0 && <p className="sm" style={{ marginBottom: 8 }}>지우면 일정이 동료 {exposed}명이 보는 기본 카테고리로 옮겨집니다.</p>}<button className="btn o" onClick={() => { pending.current = null; useApp.setState({ picked: BASE_CATEGORY }); void change({ cmd: 'delete_category', id: c.id }, `‘${c.name}’ 카테고리를 지우고 일정은 기본으로 옮겼습니다`); }}><Icon name="bin" size={18} />카테고리 삭제</button></div>}
     </div>
   );
 }
@@ -209,13 +210,13 @@ function Trash() {
   return (
     <>
       <div className="hd">
-        <p className="sm" style={{ fontSize: 14 }}>삭제한 일정은 7일 동안 보관한 뒤 완전히 지웁니다.</p>
+        <p className="sm" style={{ fontSize: 14 }}>7일 뒤 완전히 지워집니다</p>
         {trash.length > 0 && <Sure className="btn o" confirm={`${trash.length}개 모두 완전히 삭제`} onSure={() => { const ids = trash.map((t) => t.id); out(ids, 30, () => purge(ids)); }}>휴지통 비우기</Sure>}
       </div>
       {trash.map((t) => (
         <div key={t.id} className={`tr${leaving.ids.includes(t.id) ? ' leave' : ''}`} style={css({ '--dx': `${leaving.dx}px` })}>
           <i className="dot" style={css({ '--ec': categoryOf(cats, t.event.category_id).color })} />
-          <div><b>{t.event.title}</b><span className="sm">{whenText(t.event)}{part(t)}, <span style={t.days_left <= 2 ? { color: 'var(--acct)', fontWeight: 600 } : undefined}>{t.days_left}일 뒤 완전히 삭제</span></span></div>
+          <div><b>{t.event.title}</b><span className="sm">{whenText(t.event)}{part(t)}, <span style={t.days_left <= 2 ? { color: 'var(--acct)', fontWeight: 600 } : undefined}>{t.days_left}일 남음</span></span></div>
           <button className="btn o" aria-label={`${t.event.title} 복원`} onClick={() => out([t.id], -30, () => change({ cmd: 'restore_event', id: t.id }, `‘${t.event.title}’ 일정을 복원했습니다`))}>복원</button>
           <Sure label={`${t.event.title} 바로 삭제`} confirm="되돌릴 수 없음, 삭제" onSure={() => out([t.id], 30, () => purge([t.id]))}>바로 삭제</Sure>
         </div>
@@ -246,7 +247,7 @@ function Backup() {
   return (
     <>
       <div className="hd">
-        <p className="sm" style={{ fontSize: 14 }}>하루에 한 번 자동으로 백업하고 최근 14개를 보관합니다. PC 고장에 대비하려면 다른 드라이브나 네트워크 폴더로 바꾸세요.</p>
+        <p className="sm" style={{ fontSize: 14 }}>매일 자동 백업, 최근 14개 보관. PC 고장에 대비하려면 다른 드라이브를 고르세요.</p>
         <button className="btn k" disabled={busy} onClick={() => run(async () => { await call({ cmd: 'backup_now' }); return '백업했습니다'; })}>지금 백업</button>
       </div>
       <span className="lab">백업 폴더</span>
@@ -261,7 +262,7 @@ function Backup() {
       {b.list.map((x) => (
         <div className="tr bk" key={x.name}>
           <div><b>{dayLabel(dayOf(x.at))} {clock(minutesOf(x.at))}</b><span className="sm">{x.daily ? '자동' : '직접 또는 복원 직전'}, {size(x.bytes)}</span></div>
-          <Sure className="btn o" label={`${dayLabel(dayOf(x.at))} 백업으로 복원`} confirm="지금 일정을 이 백업으로 바꾸기" onSure={() => run(async () => { await call({ cmd: 'restore_backup', name: x.name }); await refresh(); return '복원했습니다. 복원하기 직전 상태도 백업해 두었습니다'; })}>복원</Sure>
+          <Sure className="btn o" label={`${dayLabel(dayOf(x.at))} 백업으로 복원`} confirm="지금 일정을 이 백업으로 바꾸기" onSure={() => run(async () => { await call({ cmd: 'restore_backup', name: x.name }); await refresh(); return '복원했습니다. 직전 상태도 백업했습니다'; })}>복원</Sure>
         </div>
       ))}
       {!b.list.length && <div className="none"><p>아직 백업이 없습니다.</p></div>}
@@ -269,7 +270,7 @@ function Backup() {
   );
 }
 
-const PANES = { env: Env, grid: Grid, alert: Alerts, share: ShareTab, cat: Categories, tpl: Templates, bin: Trash, backup: Backup };
+const PANES = { env: Env, grid: Grid, alert: Alerts, share: ShareTab, hol: HolidayTab, cat: Categories, tpl: Templates, bin: Trash, backup: Backup };
 
 export function Settings() {
   const tab = useApp((a) => a.tab);
@@ -297,6 +298,7 @@ export function Settings() {
           <h3>환경설정</h3>
           {item('env', '디자인')}
           {item('grid', '달력')}
+          {item('hol', '공휴일')}
           {item('alert', '알림')}
           {item('share', '공유', asks || undefined)}
           <h3>사용자 설정</h3>

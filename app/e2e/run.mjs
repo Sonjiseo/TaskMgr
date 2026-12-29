@@ -525,7 +525,7 @@ test('본문: 여러 곳에서 복사한 내용 붙여넣기', async ({ page, op
   // 웹 페이지: 주소만 있는 이미지는 빼고 알려 준다. 이미지 데이터가 있으면 저장한다
   const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   await paste(page, { 'text/html': `<p onclick="alert(1)">글</p><img src="https://example.com/a.png"><img src="data:image/png;base64,${dot}"><script>alert(1)</script>` });
-  await page.waitForSelector('text=이미지 1개는 주소만 있어');
+  await page.waitForSelector('text=이미지 1개를 넣지 못했습니다');
   await until(async () => assert.equal(await page.locator('.ed img[data-asset]').count(), 1));
   await clear();
   // 브라우저에서 '이미지 복사'
@@ -628,7 +628,7 @@ test('기록: 바로 쓰고, 저절로 저장하고, 반복 일정은 그날만 
   await open();
   const all = async () => (await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).events;
   await page.click('.ev[data-k]');
-  await page.click('.pop >> text=기록하세요');
+  await page.click('.pop >> text=기록 추가');
   await page.waitForTimeout(450);
   // 누르지 않아도 바로 쓸 수 있다
   await page.keyboard.press('Alt+t');
@@ -698,7 +698,7 @@ test('주간보고: 기간, 고르기, 순서, 복사, 한 장 인쇄, 저장', 
   const pdf = (await page.pdf({ preferCSSPageSize: true })).toString('latin1');
   assert.equal(pdf.match(/\/Type\s*\/Page\b/g).length, 1);
   if (shots) await page.pdf({ path: join(shots, 'report.pdf'), preferCSSPageSize: true });
-  await page.click('text=일정으로 저장하고 고치기');
+  await page.click('text=일정으로 저장');
   await page.waitForSelector('.note[open] h1:has-text("1월 2주차")');
   await until(async () => assert.equal((await call({ cmd: 'load', from: '2027-01-06', to: '2027-01-07' })).events.some((e) => /2주차 주간보고/.test(e.title)), true));
 });
@@ -910,6 +910,169 @@ test('공유: 요청하고 번호를 비교해 승인하고, 보고, 끝낸다',
   await page.waitForSelector('.peer:has-text("공유가 끝났습니다")', { timeout: 8000 });
   assert.equal(await page.locator('#cal .ev.own').count(), 0);
 }, { width: 1360, height: 900 });
+
+test('본문: 글꼴, 색, 정렬, 링크, 마크다운 원문', async ({ page, open, add, call, shot, until }) => {
+  const id = await add('팀 회의', '06T10:00', '06T11:00');
+  const body = async () => (await call({ cmd: 'load', from: '2027-01-06', to: '2027-01-07' })).events[0].body;
+  await open();
+  await page.dblclick('.tb >> text=팀 회의');
+  await page.waitForSelector('.note .ed');
+  await page.keyboard.type('회의 요약');
+  await page.keyboard.press('Shift+Home');
+  const pick = async (menu, name) => { await page.click(`.bar2 [aria-label="${menu}"]`); await page.click(`.pk :text-is("${name}")`); };
+  await pick('글꼴', '고운바탕');
+  await pick('글자 크기', '24');
+  await page.click('.bar2 [aria-label="글자색"]');
+  await page.click('.pk [aria-label="빨강"]');
+  await page.click('.bar2 [aria-label="형광펜"]');
+  await page.click('.pk [aria-label="노랑"]');
+  await pick('정렬', '가운데');
+  await page.click('.bar2 [aria-label^="밑줄"]');
+  await until(async () => { for (const t of ['"f":"batang"', '"s":"24"', '"c":"red"', '"b":"yellow"', '"align":"center"', 'underline']) assert.ok((await body()).includes(t), t); });
+  assert.equal(await page.evaluate(async () => { const s = getComputedStyle(document.querySelector('.ed [data-f]')); return `${s.fontSize} ${s.fontFamily.split(',')[0]} ${(await document.fonts.load('24px "Gowun Batang"', '회')).length > 0}`; }), '24px "Gowun Batang" true');
+  await page.click('.bar2 [aria-label="글꼴"]');
+  await page.waitForTimeout(500);
+  await shot('font-menu');
+  // 판이 열려 있을 때 Esc는 판만 닫는다
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.pk', { state: 'detached' });
+  assert.ok(await page.isVisible('.note .ed'));
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.click('.bar2 [aria-label="서식 지우기"]');
+  await page.click('.bar2 [aria-label="링크"]');
+  await page.keyboard.type('intra.example/doc');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.ed a[href="https://intra.example/doc"]');
+  // 원문으로 바꿔 고치고 돌아온다
+  await page.click('.bar2 [aria-label="마크다운 원문으로 고치기"]');
+  const raw = page.locator('[aria-label="마크다운 원문"]');
+  assert.match(await raw.inputValue(), /data-f="batang"/);
+  await shot('raw');
+  await raw.fill('## 결정\n\n- [x] 일정 **확정**\n\n<span data-c="blue">파란 글</span>');
+  await page.click('.bar2 [aria-label="마크다운 원문으로 고치기"]');
+  await page.waitForSelector('.ed h2:text-is("결정")');
+  await page.waitForSelector('.ed [data-c=blue]:text-is("파란 글")');
+  await until(async () => assert.ok((await body()).includes('확정')));
+  await page.click('.note [data-close]');
+});
+
+test('본문: PlantUML', async ({ page, open, add, call, shot, until }) => {
+  await add('설계', '06T10:00', '06T12:00');
+  await open();
+  await page.dblclick('.tb >> text=설계');
+  await page.waitForSelector('.note .ed');
+  await page.keyboard.type('구조');
+  await page.keyboard.press('Enter');
+  await page.click('.bar2 [aria-label^="다이어그램"]');
+  // 쓰는 동안에는 글과 그림이 함께 보인다
+  await page.waitForFunction(() => document.querySelector('.uml:not(.raw) img')?.naturalWidth > 50, null, { timeout: 20000 });
+  await page.waitForSelector('.uml.cur pre');
+  await shot('uml-edit');
+  // 밖을 누르면 그림만 남고, 그림을 누르면 다시 고칠 수 있다
+  await page.click('.ed p >> text=구조');
+  await page.waitForSelector('.uml:not(.cur)');
+  assert.equal(await page.evaluate(() => document.querySelector('.uml pre').offsetHeight), 0);
+  await shot('uml-view');
+  await page.click('.uml figure');
+  await page.waitForSelector('.uml.cur');
+  // 복사한 PlantUML 글을 붙여넣으면 그림이 된다. Graphviz로 배치하는 그림도 된다
+  await page.click('.ed p >> text=구조');
+  await page.evaluate(() => {
+    const d = new DataTransfer();
+    d.setData('text/plain', '@startuml\n!theme cerulean\nclass 일정 {\n +제목\n}\nclass 기록\n일정 *-- 기록\n@enduml');
+    document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+  });
+  await page.waitForFunction(() => { const l = [...document.querySelectorAll('.uml img')]; return l.length === 2 && l.every((i) => i.naturalWidth > 50); }, null, { timeout: 20000 });
+  await page.waitForTimeout(800);
+  await shot('uml-two');
+  await page.click('.note [data-close]');
+  await until(async () => assert.ok((await call({ cmd: 'load', from: '2027-01-06', to: '2027-01-07' })).events[0].body.includes('plantuml')));
+  await page.waitForTimeout(400);
+  // 읽기 화면과 보고서에서도 그림으로 보인다
+  await page.click('.tb >> text=설계');
+  await page.waitForFunction(() => document.querySelector('.pop .uml img')?.naturalWidth > 50);
+  assert.equal(await page.evaluate(() => document.querySelector('.pop .uml pre').offsetHeight), 0);
+  await page.waitForTimeout(400);
+  await shot('uml-pop');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('r');
+  await page.click('.rp >> text=기록 전체');
+  await page.waitForFunction(() => document.querySelectorAll('.pap .uml:not(.raw) img').length === 2);
+  await shot('uml-report');
+});
+
+for (const [name, view] of [['보통 창', { width: 1360, height: 860 }], ['작은 창', { width: 420, height: 760 }]]) {
+  test(`본문과 단축키 안내: ${name}, 어두운 화면`, async ({ page, open, add, call, shot }) => {
+    const doc = { type: 'doc', content: [
+      { type: 'paragraph', content: ['red', 'orange', 'green', 'blue', 'purple', 'pink', 'gray'].map((c) => ({ type: 'text', text: `${c} 글자 `, marks: [{ type: 'look', attrs: { c } }] })) },
+      { type: 'paragraph', content: ['yellow', 'green', 'blue', 'pink', 'gray'].map((b) => ({ type: 'text', text: `${b} 형광펜 `, marks: [{ type: 'look', attrs: { b } }] })) },
+      // 정해진 값이 아니면 화면에 쓰지 않는다
+      { type: 'paragraph', content: [{ type: 'text', text: '이상한 값', marks: [{ type: 'look', attrs: { f: 'x;position:fixed', s: '9999', c: 'constructor' } }] }] },
+      { type: 'codeBlock', attrs: { language: 'plantuml' }, content: [{ type: 'text', text: '@startuml\nA -> B : 요청\n@enduml' }] },
+      { type: 'codeBlock', attrs: { language: null }, content: [{ type: 'text', text: 'npm run build' }] },
+    ] };
+    await add('서식', '06T10:00', '06T12:00', { body: JSON.stringify(doc) });
+    const s = (await call({ cmd: 'load', from: '2027-01-06', to: '2027-01-07' })).settings;
+    await call({ cmd: 'set_settings', settings: { ...s, theme: 'dark', font: 'noto' } });
+    await open();
+    await page.keyboard.press('d');
+    await page.keyboard.press('Shift+Slash');
+    await page.waitForSelector('.help[open] >> text=체크리스트');
+    await page.waitForTimeout(400);
+    await shot(`help-${name}`);
+    await page.keyboard.press('Escape');
+    await page.click('.tb >> text=서식');
+    await page.click('.pop >> text=기록');
+    await page.waitForFunction(() => document.querySelector('.ed .uml img')?.naturalWidth > 50, null, { timeout: 20000 });
+    assert.match(await page.evaluate(() => getComputedStyle(document.querySelector('.ed')).fontFamily), /Noto Sans KR Variable/);
+    const odd = page.locator('.ed >> text=이상한 값');
+    assert.deepEqual(await odd.evaluate((e) => { const c = getComputedStyle(e); return [c.position, c.fontSize]; }), ['static', await page.evaluate(() => getComputedStyle(document.querySelector('.ed')).fontSize)]);
+    await page.click('.bar2 [aria-label="글자색"]');
+    await page.waitForTimeout(400);
+    await shot(`look-${name}`);
+    assert.ok(await page.evaluate(() => { const d = document.querySelector('.note'); return d.scrollWidth <= d.clientWidth + 1; }));
+  }, view);
+}
+
+test('공휴일: 표시, 추가, 숨기기, 받지 못할 때', async ({ page, open, call, shot, until, add }) => {
+  const day = async (d) => (await call({ cmd: 'load', from: '2027-01-01', to: '2027-01-02' })).holidays.mine[d];
+  await add('설 준비', '06T10:00', '06T11:00');
+  await open();
+  await page.keyboard.press('m');
+  await page.waitForSelector('[data-cell="2027-01-01"] em:text-is("신정")');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('[data-cell="2027-02-09"] em:text-is("대체공휴일(설날)")');
+  await page.waitForTimeout(500);
+  await shot('hol-month');
+  await page.keyboard.press('w');
+  await page.waitForTimeout(500);
+  await shot('hol-week');
+  await page.keyboard.press('t');
+  await page.click('[aria-label="설정"]');
+  await page.click('.nav >> text=공휴일');
+  // 창립기념일을 더하고 신정을 숨긴다
+  await page.fill('[aria-label="공휴일 날짜"]', '1/7');
+  await page.keyboard.press('Enter');
+  await page.fill('[aria-label="공휴일 이름"]', '창립기념일');
+  await page.keyboard.press('Enter');
+  await until(async () => assert.equal(await day('2027-01-07'), '창립기념일'));
+  await page.hover('.hl >> text=신정');
+  await page.click('[aria-label="신정 숨기기"]');
+  await until(async () => assert.equal(await day('2027-01-01'), ''));
+  // 인터넷이 막혀 있으면 가진 것을 쓴다고 알린다
+  await page.click('text=지금 확인');
+  await page.waitForSelector('text=연결되지 않아 앱에 든 공휴일을 씁니다', { timeout: 15000 });
+  await shot('hol-set');
+  // 엑셀에서 저장한(CP949) 파일
+  await page.setInputFiles('[aria-label="공휴일 파일"]', { name: '휴무.csv', mimeType: 'text/csv', buffer: Buffer.from('323032372d30312d30382cc8b8bbe720c8dec0cf', 'hex') });
+  await until(async () => assert.equal(await day('2027-01-08'), '회사 휴일'));
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.dh.hd1 em:text-is("창립기념일")');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Control+z');
+  await until(async () => assert.equal(await day('2027-01-08'), undefined));
+});
 
 for (const [name, view] of [['중간 창', { width: 1000, height: 700 }], ['작은 창', { width: 480, height: 760 }]]) {
   test(`할 일과 빠른 입력: ${name}, 어두운 화면`, async ({ page, open, add, call, shot }) => {

@@ -48,6 +48,8 @@ CREATE TABLE tasks(
   id TEXT PRIMARY KEY, category_id TEXT NOT NULL REFERENCES categories(id),
   title TEXT NOT NULL, body TEXT NOT NULL, due TEXT, start TEXT, minutes INTEGER NOT NULL,
   done_at TEXT, remind INTEGER, deleted_at INTEGER);
+", "
+CREATE TABLE holidays(day TEXT PRIMARY KEY, name TEXT NOT NULL);
 "];
 
 pub fn version(db: &Connection) -> Result<usize> {
@@ -77,7 +79,7 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
 
 // ---------- 되돌리기 ----------
 
-const TRACKED: [&str; 6] = ["categories", "events", "exdates", "trash", "templates", "tasks"];
+const TRACKED: [&str; 7] = ["categories", "events", "exdates", "trash", "templates", "tasks", "holidays"];
 const KEEP_STEPS: i64 = 50;
 
 /// 변경을 되돌리는 SQL을 트리거가 임시 테이블에 적는다. 앱을 종료하면 사라진다.
@@ -326,5 +328,23 @@ pub fn meta(db: &Connection, key: &str) -> Result<Option<String>> {
 
 pub fn set_meta(db: &Connection, key: &str, value: &str) -> Result<()> {
     db.execute("INSERT OR REPLACE INTO meta VALUES (?1, ?2)", [key, value])?;
+    Ok(())
+}
+
+// ---------- 공휴일 ----------
+
+pub fn holidays(db: &Connection) -> Result<crate::holidays::Days> {
+    let mut q = db.prepare("SELECT day, name FROM holidays")?;
+    let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().filter_map(|(day, name)| Some((day.parse().ok()?, name))).collect())
+}
+
+pub fn set_holiday(db: &Connection, day: chrono::NaiveDate, name: Option<&str>) -> Result<()> {
+    // REPLACE는 되돌리기 기록에 남지 않으므로 지우고 넣는다
+    let day = day.to_string();
+    db.execute("DELETE FROM holidays WHERE day = ?1", [&day])?;
+    if let Some(name) = name {
+        db.execute("INSERT INTO holidays VALUES (?1, ?2)", params![day, name])?;
+    }
     Ok(())
 }

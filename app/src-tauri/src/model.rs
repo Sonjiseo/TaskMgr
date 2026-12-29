@@ -255,6 +255,14 @@ pub struct Settings {
     /// 따로 정하지 않은 일정의 알림. 시간이 있는 일정과 종일 일정을 나눈다
     pub remind: i32,
     pub remind_day: i32,
+    /// 공휴일을 달력에 보인다
+    pub holidays: bool,
+    /// 임시공휴일을 인터넷이나 아래에 정한 곳에서 받아 온다
+    pub holiday_auto: bool,
+    /// 회사에서 정한 주소나 공유 폴더의 파일. 비어 있으면 인터넷에서만 받는다
+    pub holiday_from: String,
+    /// 본문의 기본 글꼴. 비어 있으면 Pretendard
+    pub font: String,
     /// 다른 프로그램을 쓰다가 빠른 입력을 여는 단축키. 비어 있으면 쓰지 않는다
     pub hotkey: String,
     /// 창을 닫아도 트레이에 남는다
@@ -290,6 +298,10 @@ impl Default for Settings {
             work_end: 18,
             remind: 10,
             remind_day: -540,
+            holidays: true,
+            holiday_auto: true,
+            holiday_from: String::new(),
+            font: String::new(),
             hotkey: "Ctrl+Alt+N".into(),
             tray: true,
             autostart: true,
@@ -307,6 +319,9 @@ impl Settings {
         }
         check_remind(self.remind)?;
         check_remind(self.remind_day)?;
+        if self.font.len() > 20 || !self.font.bytes().all(|b| b.is_ascii_alphanumeric()) || self.holiday_from.len() > 500 {
+            return Err(Error::invalid("설정값이 올바르지 않습니다"));
+        }
         Ok(())
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "team-calendar"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "사내 캘린더"
 publish = false
@@ -19,6 +19,7 @@ tauri-build = { version = "2", features = [] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+encoding_rs = "0.8.44"
 gethostname = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
@@ -26,6 +27,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 iana-time-zone = "0.1"
 local-ip-address = "0.6"
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+reqwest = { version = "0.13.6", default-features = false, features = ["native-tls", "system-proxy"] }
 rrule = "0.14"
 rusqlite = { version = "0.40", features = ["backup", "bundled"] }
 # ring은 Windows에서 추가 빌드 도구 없이 컴파일된다

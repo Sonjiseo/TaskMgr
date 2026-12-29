@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fillTitle, fromMarkdown, hashOf, looksLikeMarkdown, parseBody, toMarkdown } from './rich';
+import { fillTitle, fromMarkdown, hashOf, looksLikeMarkdown, parseBody, toMarkdown, toSource } from './rich';
 
 const md = `# 제목
 
@@ -53,4 +53,24 @@ describe('본문', () => {
     expect([`asset://${'0'.repeat(63)}`, 'https://a.com/b.png', 'asset://../x', null].map(hashOf)).toEqual([null, null, null, null]);
   });
   it('템플릿 제목의 날짜', () => expect(fillTitle('회의 {날짜}', '2027-01-05')).toBe('회의 1/5'));
+});
+
+it('마크다운 원문으로 바꿨다가 돌아와도 글꼴, 색, 이미지 크기, 다이어그램이 남는다', () => {
+  const look = { type: 'look', attrs: { f: 'batang', s: '20', c: 'red', b: null } };
+  const content = [
+    { type: 'paragraph', content: [{ type: 'text', text: '보통 ' }, { type: 'text', text: '꾸민 글', marks: [look] }, { type: 'text', text: ' 굵게', marks: [{ type: 'bold' }] }] },
+    { type: 'image', attrs: { src: `asset://${'a'.repeat(64)}`, width: 320 } },
+    { type: 'codeBlock', attrs: { language: 'plantuml' }, content: [{ type: 'text', text: '@startuml\n가 -> 나 : **부름**\n@enduml' }] },
+  ];
+  const source = toSource({ type: 'doc', content });
+  expect(source).toContain('<span data-f="batang" data-s="20" data-c="red">꾸민 글</span>');
+  expect(source).toContain('![|320](asset://');
+  const back = fromMarkdown(source);
+  expect(back.map((n) => n.type)).toEqual(['paragraph', 'image', 'codeBlock']);
+  expect(back[0].content!.find((n) => n.text === '꾸민 글')?.marks).toEqual([{ type: 'look', attrs: { f: 'batang', s: '20', c: 'red', b: null } }]);
+  expect(back[1].attrs?.width).toBe(320);
+  expect(back[2]).toMatchObject(content[2]);
+  expect(toSource({ type: 'doc', content: back })).toBe(source);
+  // 밖으로 복사할 때는 이 앱에서만 쓰는 표시를 뺀다
+  expect(toMarkdown({ type: 'doc', content })).not.toMatch(/span|asset/);
 });
