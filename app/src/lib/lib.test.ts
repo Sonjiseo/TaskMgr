@@ -8,7 +8,7 @@ import type { Occurrence } from './types';
 
 const o = (start: string, end: string, all_day = false): Occurrence => ({
   id: start + end, date: start.slice(0, 10), category_id: 'base', title: '', location: '', body: '', all_day,
-  start: start.length > 10 ? start : `${start}T00:00`, end: end.length > 10 ? end : `${end}T00:00`, rrule: null, repeat_until: null,
+  start: start.length > 10 ? start : `${start}T00:00`, end: end.length > 10 ? end : `${end}T00:00`, rrule: null, repeat_until: null, remind: null, private: false,
 });
 
 describe('날짜', () => {

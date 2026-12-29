@@ -1,12 +1,12 @@
-import { addDays, dayLabel, dayOf, diffDays, minutesBetween, minutesOf, wall, type Day } from '../lib/dates';
+import { addDays, clock, dayLabel, dayOf, diffDays, minutesBetween, minutesOf, wall, type Day } from '../lib/dates';
 import { isBar, keyOf } from '../lib/layout';
-import type { Occurrence } from '../lib/types';
-import { categoryOf, closePop, HOUR, inputOf, nextKey, openNew, updateEvent, useApp, type Rect } from '../state';
+import type { Occurrence, Task } from '../lib/types';
+import { categoryOf, closePop, HOUR, inputOf, nextKey, openNew, openTask, taskEvent, updateEvent, useApp, type Rect } from '../state';
 
 /** 끌기: 만들기, 옮기기, 길이 조절. 터치는 화면 넘기기와 겹치므로 누르기만 받는다. */
 type Drag = { x: number; y: number; on: boolean; lx: number; ly: number } & (
   | { kind: 'new'; col: HTMLElement; day: Day; from: number; start: number; end: number }
-  | { kind: 'move'; o: Occurrence; bar: boolean; grabDay: Day; grab: number; first: boolean; to?: { day: Day; start?: number } }
+  | { kind: 'move'; o: Occurrence; bar: boolean; grabDay: Day; grab: number; first: boolean; loose?: boolean; to?: { day: Day; start?: number } }
   | { kind: 'size'; o: Occurrence; col: HTMLElement; end?: number }
 );
 let drag: Drag | null = null;
@@ -48,10 +48,13 @@ function track(x: number, y: number) {
     return set({ lifted: keyOf(o), ghost: { day, start: from, end: d.end, title: o.title, color: colorOf(o) } });
   }
   const cell = cellAt(x, y);
-  if (cell?.dataset.col && !d.bar) {
-    const raw = snap(minuteAt(cell, y) - d.grab);
+  // 할 일은 종일 칸과 시간표를 오갈 수 있다
+  const head = document.querySelector('.wh')?.getBoundingClientRect().bottom ?? 0;
+  const timed = o.task ? y > head : !d.bar;
+  if (cell?.dataset.col && timed) {
+    const raw = snap(minuteAt(cell, y) - (d.bar ? 0 : d.grab));
     const start = d.first ? clamp(raw, 0, 1425) : raw;
-    const length = minutesBetween(o.start, o.end);
+    const length = d.bar ? o.task!.minutes : minutesBetween(o.start, o.end);
     d.to = { day: cell.dataset.col, start };
     return set({ lifted: keyOf(o), fly: null, dropDay: null, ghost: { day: cell.dataset.col, start: Math.max(0, start), end: start + length, title: o.title, color: colorOf(o) } });
   }
@@ -87,6 +90,14 @@ function down(e: PointerEvent) {
   if (get().pop) closePop();
   if (e.pointerType === 'touch') return;
   const base = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, on: false };
+  const row = at.closest<HTMLElement>('[data-task]');
+  if (row && !at.closest('input')) {
+    const task = get().tasks.find((t) => t.id === row.dataset.task);
+    if (!task || task.done_at) return;
+    const day = dayOf(get().now);
+    drag = { ...base, kind: 'move', o: taskEvent(task), bar: !task.start, grabDay: day, grab: 0, first: true, loose: true };
+    return;
+  }
   const ev = at.closest<HTMLElement>('#cal .ev[data-k]');
   const col = at.closest<HTMLElement>('[data-col]');
   if (ev) {
@@ -137,6 +148,16 @@ function up() {
     return;
   }
   if (!d.to) return;
+  if (o.task) {
+    const { day, start: min } = d.to;
+    const start = min != null ? wall(day, min) : null;
+    const input = start ? { start, all_day: false, end: wall(day, min! + o.task.minutes) } : !d.bar && !document.querySelector('.tm') ? null : { start: wall(day), all_day: true, end: wall(addDays(day, 1)) };
+    const time = minutesOf(o.start);
+    // 월 보기에서 옮기면 시간은 그대로 둔다
+    const to = input ?? { start: wall(day, time), all_day: false, end: wall(day, time + o.task.minutes) };
+    if (!d.loose && to.start === o.start && to.all_day === o.all_day) return;
+    return updateEvent(o, { ...inputOf(o), ...to }, start ? `${dayLabel(day)} ${clock(min!)}에 배정했습니다` : to.all_day ? `기한을 ${dayLabel(day)}로 정했습니다` : `${dayLabel(day)}로 옮겼습니다`);
+  }
   const length = minutesBetween(o.start, o.end);
   const start = d.to.start != null ? wall(d.to.day, d.to.start) : wall(addDays(dayOf(o.start), diffDays(d.grabDay, d.to.day)), minutesOf(o.start));
   if (start === o.start) return;
@@ -167,7 +188,13 @@ export function listen() {
 export const startPress = {
   /** 일정을 누름 */
   click(event: Occurrence, rect: Rect) {
-    if (!ate) set({ ghost: null, pop: { kind: 'show', key: nextKey(), event, rect } });
+    if (ate) return;
+    if (event.task) openTask(event.task, rect);
+    else set({ ghost: null, pop: { kind: 'show', key: nextKey(), event, rect } });
+  },
+  /** 할 일 목록의 줄을 누름 */
+  task(task: Task, rect: Rect) {
+    if (!ate) openTask(task, rect);
   },
   /** 빈 곳을 누름 */
   blank(e: React.MouseEvent) {

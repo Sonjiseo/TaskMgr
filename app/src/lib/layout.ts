@@ -1,5 +1,16 @@
-import { addDays, clock, dayOf, diffDays, minutesBetween, minutesOf, type Day } from './dates';
-import type { Occurrence } from './types';
+import { addDays, clock, dayOf, diffDays, minutesBetween, minutesOf, wall, type Day } from './dates';
+import type { Occurrence, Task } from './types';
+
+/** 할 일이 달력에 놓이는 모습. 시간을 정했으면 그 자리에, 기한만 있으면 그날의 종일 칸에 놓인다. */
+export const placed = (t: Task): Occurrence | null => {
+  const day = t.start ? dayOf(t.start) : t.due;
+  if (!day) return null;
+  return {
+    id: `task:${t.id}`, date: day, task: t, category_id: t.category_id, title: t.title, body: t.body, location: '', all_day: !t.start,
+    start: t.start ?? wall(day), end: t.start ? wall(day, minutesOf(t.start) + t.minutes) : wall(addDays(day, 1)),
+    rrule: null, repeat_until: null, remind: t.remind, private: false,
+  };
+};
 
 export const keyOf = (o: Occurrence) => `${o.id}|${o.date}`;
 /** 마지막으로 보이는 날. 0시에 끝나면 전날까지다. */

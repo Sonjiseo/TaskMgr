@@ -31,7 +31,12 @@ function Body() {
     call<Data>({ cmd: 'load', from, to: addDays(to, 1) }).then((d) => {
       if (!on) return;
       const hidden = new Set(d.categories.filter((c) => !c.visible).map((c) => c.id));
-      setEntries(d.events.filter((o) => dayOf(o.start) <= to && lastDay(o) >= from && !hidden.has(o.category_id)).map((o) => entryOf(o, categoryOf(d.categories, o.category_id))));
+      const tasks = d.tasks.flatMap((t): Entry[] => {
+        const day = t.done_at ? dayOf(t.done_at) : t.start ? dayOf(t.start) : t.due;
+        if (!day || day < from || day > to || hidden.has(t.category_id)) return [];
+        return [{ key: t.id, day, title: `${t.done_at ? '✓' : '□'} ${t.title}`, time: t.done_at ? '끝냄' : t.start ? t.start.slice(11) : '기한', sort: t.done_at ?? t.start ?? wall(day), minutes: 0, place: '', body: t.body, category: categoryOf(d.categories, t.category_id) }];
+      });
+      setEntries([...tasks, ...d.events.filter((o) => dayOf(o.start) <= to && lastDay(o) >= from && !hidden.has(o.category_id)).map((o) => entryOf(o, categoryOf(d.categories, o.category_id)))]);
     }, (e) => say(String(e)));
     return () => { on = false; };
   }, [from, to]);
@@ -89,7 +94,7 @@ function Body() {
   }, [sheet, body]);
   const keep = async () => {
     const day = to < today ? to : today;
-    const input = { category_id: categoryOf(useApp.getState().categories, 'due').id, title, location: '', body, all_day: true, start: wall(day), end: wall(addDays(day, 1)), rrule: null, repeat_until: null };
+    const input = { category_id: categoryOf(useApp.getState().categories, 'due').id, title, location: '', body, all_day: true, start: wall(day), end: wall(addDays(day, 1)), rrule: null, repeat_until: null, remind: -1, private: false };
     const id = await change<string>({ cmd: 'create_event', event: input }, '보고서를 일정으로 저장했습니다');
     if (!id) return;
     close();

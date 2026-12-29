@@ -7,6 +7,7 @@ import { animate } from '../motion';
 import { catChoices, change, createEvent, say, updateEvent, useApp, type Editing } from '../state';
 import { Icon, Modal, useLast } from './parts';
 import { DateField, Select, TimeField } from './fields';
+import { RemindSelect } from './Remind';
 import { RichEditor, useRich } from './Rich';
 
 const close = () => useApp.setState({ editing: null });
@@ -27,6 +28,8 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
   const [until, setUntil] = useState(from.repeat_until ?? '');
   const [cat, setCat] = useState(from.category_id);
   const [place, setPlace] = useState(from.location);
+  const [remind, setRemind] = useState(from.remind);
+  const [hidden, setHidden] = useState(from.private);
   // 고치지 않은 본문은 예전 메모 그대로 둔다
   const body = useRef(from.body);
   const rich = useRich(from.body, (b) => { body.current = b; onDirty(); });
@@ -84,7 +87,7 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
     await rich.settled();
     // 기다리는 사이에 닫았거나 이미 저장했으면 그만둔다
     if (useApp.getState().editing !== editing) return;
-    const input: EventInput = { category_id: cat, title, location: place, body: body.current, all_day: allDay, start, end, rrule: rule || null, repeat_until: (rule && until) || null };
+    const input: EventInput = { category_id: cat, title, location: place, body: body.current, all_day: allDay, start, end, rrule: rule || null, repeat_until: (rule && until) || null, remind, private: hidden };
     close();
     if (!editing.id) return void createEvent(input);
     updateEvent({ ...from, id: editing.id, date: editing.date }, input, '일정을 저장했습니다');
@@ -111,7 +114,7 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
             {(days || !allDay) && '~'}
             {days && <DateField id="ed-end" label="종료 날짜" value={endDay} onChange={touch((d) => { setLong(true); setEndDay(d); })} />}
             {!allDay && <TimeField label="종료 시각" value={endTime} from={days ? undefined : startTime} onChange={touch(setEndTime)} />}
-            <label className="chk"><input type="checkbox" className="ck" checked={allDay} onChange={(e) => { setAllDay(e.target.checked); if (e.target.checked && endDay < startDay) setEndDay(startDay); }} />종일</label>
+            <label className="chk"><input type="checkbox" className="ck" checked={allDay} onChange={(e) => { setRemind(null); setAllDay(e.target.checked); if (e.target.checked && endDay < startDay) setEndDay(startDay); }} />종일</label>
             <label className="chk"><input type="checkbox" className="ck" checked={days} onChange={(e) => { setLong(e.target.checked); if (!e.target.checked) setEndDay(startDay); }} />여러 날</label>
           </div>
           {error && <span className="err" role="alert">{error}</span>}
@@ -125,6 +128,11 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
           <div className="w one">
             <Select id="ed-cat" label="카테고리" value={cat} options={catChoices(categories)} onPick={touch(setCat)} />
             <span className="pl"><Icon name="pin" size={17} /><input id="ed-place" className="in" aria-label="장소" value={place} placeholder="장소 또는 링크" autoComplete="off" onChange={(e) => setPlace(e.target.value)} /></span>
+          </div>
+          <label>알림</label>
+          <div className="w">
+            <RemindSelect value={remind} allDay={allDay} onPick={touch(setRemind)} />
+            <label className="chk"><input type="checkbox" className="ck" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />공유하지 않음</label>
           </div>
         </div>
         <RichEditor rich={rich} />

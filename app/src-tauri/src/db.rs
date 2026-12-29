@@ -2,7 +2,7 @@
 
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row};
 
-use crate::{wall, Category, Error, Event, EventInput, Result, Template};
+use crate::{wall, Category, Error, Event, EventInput, Result, Task, Template};
 
 /// 다른 프로그램의 SQLite 파일을 백업으로 잘못 복원하지 않도록 구별하는 값
 pub const APP_ID: i32 = 0x5443_414c;
@@ -41,7 +41,14 @@ INSERT INTO templates
 SELECT 'minutes', '회의록', '회의 {날짜}', coalesce((SELECT id FROM categories WHERE id = 'meet'), 'base'), 60, '{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"참석자"}]},{"type":"paragraph"},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"안건"}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"안건을 적어 주세요"}]}]}]},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"결정 사항"}]},{"type":"taskList","content":[{"type":"taskItem","attrs":{"checked":false},"content":[{"type":"paragraph","content":[{"type":"text","text":"담당자와 기한을 함께 적기"}]}]}]}]}', 0
 UNION ALL SELECT 'weekly', '주간보고', '주간보고 {날짜}', coalesce((SELECT id FROM categories WHERE id = 'due'), 'base'), 30, '{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"이번 주 한 일"}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph"}]}]},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"다음 주 할 일"}]},{"type":"taskList","content":[{"type":"taskItem","attrs":{"checked":false},"content":[{"type":"paragraph"}]}]},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"공유할 이슈"}]},{"type":"paragraph","content":[{"type":"text","text":"없음"}]}]}', 1
 UNION ALL SELECT 'request', '업무 요청', '', coalesce((SELECT id FROM categories WHERE id = 'todo'), 'base'), 30, '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"요청자","marks":[{"type":"bold"}]}]},{"type":"paragraph","content":[{"type":"text","text":"요청 내용","marks":[{"type":"bold"}]}]},{"type":"paragraph","content":[{"type":"text","text":"완료 기준","marks":[{"type":"bold"}]}]}]}', 2;
-"#];
+"#, "
+ALTER TABLE events ADD COLUMN remind INTEGER;
+ALTER TABLE events ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE tasks(
+  id TEXT PRIMARY KEY, category_id TEXT NOT NULL REFERENCES categories(id),
+  title TEXT NOT NULL, body TEXT NOT NULL, due TEXT, start TEXT, minutes INTEGER NOT NULL,
+  done_at TEXT, remind INTEGER, deleted_at INTEGER);
+"];
 
 pub fn version(db: &Connection) -> Result<usize> {
     Ok(db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? as usize)
@@ -70,7 +77,7 @@ pub fn migrate(db: &mut Connection) -> Result<()> {
 
 // ---------- 되돌리기 ----------
 
-const TRACKED: [&str; 5] = ["categories", "events", "exdates", "trash", "templates"];
+const TRACKED: [&str; 6] = ["categories", "events", "exdates", "trash", "templates", "tasks"];
 const KEEP_STEPS: i64 = 50;
 
 /// 변경을 되돌리는 SQL을 트리거가 임시 테이블에 적는다. 앱을 종료하면 사라진다.
@@ -160,7 +167,7 @@ pub fn date(r: &Row, i: usize) -> rusqlite::Result<Option<chrono::NaiveDate>> {
         .transpose()
 }
 
-const COLUMNS: &str = "id, category_id, series_id, original_date, title, location, body, all_day, start, end, tzid, rrule, repeat_until";
+const COLUMNS: &str = "id, category_id, series_id, original_date, title, location, body, all_day, start, end, tzid, rrule, repeat_until, remind, private";
 
 fn event(r: &Row) -> rusqlite::Result<Event> {
     let time = |i| wall::parse(&r.get::<_, String>(i)?).map_err(|e| text_error(i, e));
@@ -179,6 +186,8 @@ fn event(r: &Row) -> rusqlite::Result<Event> {
             end: time(9)?,
             rrule: r.get(11)?,
             repeat_until: date(r, 12)?,
+            remind: r.get(13)?,
+            private: r.get(14)?,
         },
     })
 }
@@ -200,10 +209,11 @@ pub fn put(db: &Connection, e: &Event) -> Result<()> {
     let i = &e.input;
     db.prepare_cached(&format!(
         "INSERT INTO events({COLUMNS}) VALUES
-           (:id, :cat, :series, :orig, :title, :loc, :body, :all_day, :start, :end, :tz, :rrule, :until)
+           (:id, :cat, :series, :orig, :title, :loc, :body, :all_day, :start, :end, :tz, :rrule, :until, :remind, :private)
          ON CONFLICT(id) DO UPDATE SET category_id=:cat, series_id=:series, original_date=:orig,
            title=:title, location=:loc, body=:body, all_day=:all_day, start=:start, end=:end,
-           tzid=:tz, rrule=:rrule, repeat_until=:until"
+           tzid=:tz, rrule=:rrule, repeat_until=:until,
+           remind=:remind, private=:private"
     ))?
     .execute(named_params! {
         ":id": e.id, ":cat": i.category_id, ":series": e.series_id,
@@ -211,7 +221,47 @@ pub fn put(db: &Connection, e: &Event) -> Result<()> {
         ":title": i.title.trim(), ":loc": i.location.trim(), ":body": i.body, ":all_day": i.all_day,
         ":start": wall::text(&i.start), ":end": wall::text(&i.end), ":tz": e.tzid,
         ":rrule": i.rrule, ":until": i.repeat_until.map(|d| d.to_string()),
+        ":remind": i.remind, ":private": i.private,
     })?;
+    Ok(())
+}
+
+const TASK: &str = "id, category_id, title, body, due, start, minutes, done_at, remind";
+
+pub fn tasks(db: &Connection, filter: &str, args: impl rusqlite::Params) -> Result<Vec<Task>> {
+    let time = |r: &Row, i| -> rusqlite::Result<_> {
+        r.get::<_, Option<String>>(i)?.map(|t| wall::parse(&t).map_err(|e| text_error(i, e))).transpose()
+    };
+    let found = db
+        .prepare_cached(&format!("SELECT {TASK} FROM tasks WHERE {filter} ORDER BY coalesce(start, due, '9'), rowid"))?
+        .query_map(args, |r| {
+            Ok(Task {
+                id: r.get(0)?,
+                category_id: r.get(1)?,
+                title: r.get(2)?,
+                body: r.get(3)?,
+                due: date(r, 4)?,
+                start: time(r, 5)?,
+                minutes: r.get(6)?,
+                done_at: time(r, 7)?,
+                remind: r.get(8)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+pub fn put_task(db: &Connection, t: &Task) -> Result<()> {
+    db.execute(
+        &format!(
+            "INSERT INTO tasks({TASK}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET category_id=?2, title=?3, body=?4, due=?5, start=?6, minutes=?7, done_at=?8, remind=?9"
+        ),
+        params![
+            t.id, t.category_id, t.title.trim(), t.body, t.due.map(|d| d.to_string()),
+            t.start.as_ref().map(wall::text), t.minutes, t.done_at.as_ref().map(wall::text), t.remind
+        ],
+    )?;
     Ok(())
 }
 
@@ -257,9 +307,12 @@ pub fn templates(db: &Connection) -> Result<Vec<Template>> {
 
 /// 본문이 들어 있는 모든 글. 어떤 이미지를 쓰고 있는지 찾는 데 쓴다.
 pub fn bodies(db: &Connection) -> Result<Vec<String>> {
-    // 첫 버전의 백업에는 templates가 없다
-    let templates = if version(db)? >= 2 { " UNION ALL SELECT body FROM templates" } else { "" };
-    let sql = format!("SELECT body FROM events UNION ALL SELECT payload FROM trash{templates}");
+    // 예전 버전의 백업에는 없는 표가 있다
+    let version = version(db)?;
+    let mut sql = String::from("SELECT body FROM events UNION ALL SELECT payload FROM trash");
+    for (table, _) in [("templates", 2), ("tasks", 3)].iter().filter(|t| version >= t.1) {
+        sql += &format!(" UNION ALL SELECT body FROM {table}");
+    }
     let found = db
         .prepare(&sql)?
         .query_map([], |r| r.get(0))?

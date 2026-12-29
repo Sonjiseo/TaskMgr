@@ -27,6 +27,27 @@ pub mod wall {
     }
 }
 
+/// 비어 있을 수 있는 현지 시각
+pub mod wall_opt {
+    use chrono::NaiveDateTime;
+    use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(t: &Option<NaiveDateTime>, s: S) -> Result<S::Ok, S::Error> {
+        t.as_ref().map(super::wall::text).serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<NaiveDateTime>, D::Error> {
+        Option::<String>::deserialize(d)?.map(|t| super::wall::parse(&t).map_err(D::Error::custom)).transpose()
+    }
+}
+
+/// `remind`에 넣으면 알리지 않는다. 다른 값은 시작하기 몇 분 전인지를 뜻하고,
+/// 종일 일정은 0시부터 세므로 당일 오전 9시가 -540이 된다.
+pub const REMIND_OFF: i32 = -1;
+const REMIND_MAX: i32 = 7 * 24 * 60;
+fn check_remind(minutes: i32) -> Result<()> {
+    (-1440..=REMIND_MAX).contains(&minutes).then_some(()).ok_or_else(|| Error::invalid("알림 시각이 올바르지 않습니다"))
+}
+
 /// 사용자가 입력하는 일정 내용.
 /// 종일 일정은 시작일 0시부터 마지막 날 다음 날 0시까지로 나타낸다.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +71,12 @@ pub struct EventInput {
     /// 이날까지 반복한다 (이날 포함)
     #[serde(default)]
     pub repeat_until: Option<NaiveDate>,
+    /// 비어 있으면 설정의 기본값을 따른다
+    #[serde(default)]
+    pub remind: Option<i32>,
+    /// 카테고리를 공유해도 이 일정은 보내지 않는다
+    #[serde(default)]
+    pub private: bool,
 }
 
 impl EventInput {
@@ -63,6 +90,9 @@ impl EventInput {
         }
         if self.repeat_until.is_some_and(|u| u < self.start.date()) {
             return Err(Error::invalid("반복 종료일은 시작일보다 빠를 수 없습니다"));
+        }
+        if let Some(m) = self.remind {
+            check_remind(m)?;
         }
         Ok(())
     }
@@ -80,6 +110,55 @@ pub struct Event {
     pub original_date: Option<NaiveDate>,
     #[serde(flatten)]
     pub input: EventInput,
+}
+
+/// 할 일. 시간을 정하면(`start`) 시간표에, 기한만 있으면(`due`) 그날의 종일 칸에 보인다.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Task {
+    #[serde(default)]
+    pub id: String,
+    pub category_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub due: Option<NaiveDate>,
+    #[serde(default, with = "wall_opt")]
+    pub start: Option<NaiveDateTime>,
+    pub minutes: u32,
+    #[serde(default, with = "wall_opt")]
+    pub done_at: Option<NaiveDateTime>,
+    #[serde(default)]
+    pub remind: Option<i32>,
+}
+
+impl Task {
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.title.trim().is_empty() {
+            return Err(Error::invalid("할 일을 입력하세요"));
+        }
+        if !(5..=1440).contains(&self.minutes) {
+            return Err(Error::invalid("할 일의 길이는 5분부터 하루까지입니다"));
+        }
+        self.remind.map_or(Ok(()), check_remind)
+    }
+    /// 달력에 놓이는 자리. 기한도 시간도 없으면 달력에 없다.
+    pub fn place(&self) -> Option<EventInput> {
+        let start = self.start.or_else(|| self.due.map(|d| d.and_time(Default::default())))?;
+        Some(EventInput {
+            category_id: self.category_id.clone(),
+            title: self.title.clone(),
+            location: String::new(),
+            body: self.body.clone(),
+            all_day: self.start.is_none(),
+            start,
+            end: start + chrono::Duration::minutes(if self.start.is_some() { self.minutes as i64 } else { 1440 }),
+            rrule: None,
+            repeat_until: None,
+            remind: self.remind,
+            private: false,
+        })
+    }
 }
 
 /// 화면에 보이는 일정 하나. 반복 일정은 날짜마다 하나씩 나온다.
@@ -173,6 +252,15 @@ pub struct Settings {
     pub weekend: bool,
     pub work_start: u8,
     pub work_end: u8,
+    /// 따로 정하지 않은 일정의 알림. 시간이 있는 일정과 종일 일정을 나눈다
+    pub remind: i32,
+    pub remind_day: i32,
+    /// 다른 프로그램을 쓰다가 빠른 입력을 여는 단축키. 비어 있으면 쓰지 않는다
+    pub hotkey: String,
+    /// 창을 닫아도 트레이에 남는다
+    pub tray: bool,
+    /// Windows에 로그인할 때 시작한다
+    pub autostart: bool,
 }
 
 macro_rules! choice {
@@ -200,6 +288,11 @@ impl Default for Settings {
             weekend: true,
             work_start: 9,
             work_end: 18,
+            remind: 10,
+            remind_day: -540,
+            hotkey: "Ctrl+Alt+N".into(),
+            tray: true,
+            autostart: true,
         }
     }
 }
@@ -212,6 +305,8 @@ impl Settings {
         if self.first_day > 1 || self.work_start >= self.work_end || self.work_end > 24 {
             return Err(Error::invalid("설정값이 올바르지 않습니다"));
         }
+        check_remind(self.remind)?;
+        check_remind(self.remind_day)?;
         Ok(())
     }
 }

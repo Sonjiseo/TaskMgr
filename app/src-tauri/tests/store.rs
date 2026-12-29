@@ -3,7 +3,8 @@ use std::{fs, path::PathBuf};
 use chrono::{Datelike, NaiveDate, Weekday};
 use team_calendar::{
     api::{self, Command},
-    wall, Category, EventInput, Scope, Settings, Store, Template, BASE_CATEGORY,
+    remind::Reminder,
+    wall, Category, EventInput, Scope, Settings, Store, Task, Template, BASE_CATEGORY, REMIND_OFF,
 };
 
 struct Dir(PathBuf);
@@ -37,6 +38,8 @@ fn ev(title: &str, start: &str, end: &str) -> EventInput {
         end: wall::parse(end).unwrap(),
         rrule: None,
         repeat_until: None,
+        remind: None,
+        private: false,
     }
 }
 fn every(rule: &str, start: &str, end: &str) -> EventInput {
@@ -515,7 +518,7 @@ fn first_version_data_is_upgraded() {
     s.delete_category("due").unwrap();
     drop(s);
     let old = |path: PathBuf| {
-        rusqlite::Connection::open(path).unwrap().execute_batch("DROP TABLE templates; PRAGMA user_version = 1;").unwrap();
+        rusqlite::Connection::open(path).unwrap().execute_batch("DROP TABLE templates; DROP TABLE tasks; ALTER TABLE events DROP COLUMN remind; ALTER TABLE events DROP COLUMN private; PRAGMA user_version = 1;").unwrap();
     };
     old(dir.0.join("calendar.db"));
     let mut s = dir.open();
@@ -548,4 +551,103 @@ fn 본문만_저장하면_이어진_저장은_한_번에_되돌린다() {
     let list = s.occurrences(d("2027-02-01"), d("2027-02-04")).unwrap();
     assert_eq!(list.iter().map(|o| o.input.body.as_str()).collect::<Vec<_>>(), ["", "기록 더", ""]);
     assert!(s.set_body("없음", day, "x").is_err());
+}
+
+fn at(s: &str) -> chrono::NaiveDateTime {
+    wall::parse(s).unwrap()
+}
+fn task(title: &str) -> Task {
+    Task { id: String::new(), category_id: "todo".into(), title: title.into(), body: String::new(), due: None, start: None, minutes: 30, done_at: None, remind: None }
+}
+
+#[test]
+fn 할_일을_만들고_끝내고_지우고_되살린다() {
+    let dir = Dir::new("task");
+    let mut s = dir.open();
+    let (from, to) = (d("2020-01-01"), d("2020-02-01"));
+    let id = s.add_task(&task("보고서")).unwrap();
+    let mut t = s.tasks(from, to).unwrap().remove(0);
+    assert_eq!((t.id.as_str(), t.place()), (id.as_str(), None));
+    t.due = Some(d("2027-01-08"));
+    assert!(t.place().unwrap().all_day);
+    t.start = Some(at("2027-01-07T14:00"));
+    assert_eq!(t.place().unwrap().end, at("2027-01-07T14:30"));
+    s.set_task(&t).unwrap();
+    // 오래전에 끝낸 일은 그 기간을 볼 때만 나온다
+    t.done_at = Some(at("2020-01-05T10:00"));
+    s.set_task(&t).unwrap();
+    assert_eq!(s.tasks(from, to).unwrap().len(), 1);
+    assert_eq!(s.tasks(d("2021-01-01"), d("2021-02-01")).unwrap().len(), 0);
+    s.set_body(&format!("task:{id}"), d("2027-01-07"), "메모").unwrap();
+    s.delete_category("todo").unwrap();
+    s.delete_task(&id).unwrap();
+    assert!(s.set_task(&t).is_err());
+    let bin = s.trash().unwrap();
+    assert_eq!((bin.len(), bin[0].id.clone(), bin[0].days_left), (1, format!("task:{id}"), 7));
+    s.restore_event(&bin[0].id).unwrap();
+    let back = s.tasks(from, to).unwrap().remove(0);
+    assert_eq!((back.body.as_str(), back.category_id.as_str()), ("메모", BASE_CATEGORY));
+    s.delete_task(&id).unwrap();
+    s.undo().unwrap();
+    assert_eq!(s.tasks(from, to).unwrap().len(), 1);
+    s.delete_task(&id).unwrap();
+    s.purge(&[format!("task:{id}")]).unwrap();
+    assert!(s.trash().unwrap().is_empty() && s.tasks(from, to).unwrap().is_empty());
+}
+
+#[test]
+fn 전체_검색() {
+    let dir = Dir::new("search");
+    let mut s = dir.open();
+    let body = r#"{"type":"doc","content":[{"type":"heading","content":[{"type":"text","text":"Decision"}]},{"type":"paragraph","content":[{"type":"text","text":"예산"},{"type":"text","marks":[{"type":"bold"}],"text":"안 확정"}]}]}"#;
+    s.create_event(EventInput { body: body.into(), location: "3층".into(), ..ev("팀 회의", "2027-01-05T10:00", "2027-01-05T11:00") }).unwrap();
+    s.create_event(EventInput { repeat_until: Some(d("2026-01-20")), ..every("FREQ=WEEKLY", "2026-01-05T10:00", "2026-01-05T11:00") }).unwrap();
+    s.add_task(&Task { due: Some(d("2027-01-06")), ..task("예산 보고") }).unwrap();
+    let find = |q: &str| {
+        let r = s.search(q).unwrap();
+        (r.events.iter().map(|e| e.item.input.title.clone()).collect::<Vec<_>>(), r.tasks.len())
+    };
+    // 굵은 글씨로 나뉜 낱말도 한 낱말로 찾고, 두 글자와 대소문자도 된다
+    assert_eq!(find("예산안"), (vec!["팀 회의".to_string()], 0));
+    assert_eq!(find("예산"), (vec!["팀 회의".to_string()], 1));
+    assert_eq!(find("decision 3층").0.len(), 1);
+    // 문서 형식에 쓰는 이름은 찾지 않는다
+    assert_eq!((find("paragraph").0.len(), find("  ").0.len(), find("없는말").0.len()), (0, 0, 0));
+    assert!(s.search("확정").unwrap().events[0].snippet.contains("예산안 확정"));
+    // 끝난 반복 일정은 마지막 회차를 보여준다
+    assert_eq!(s.search("반복").unwrap().events[0].item.date, d("2026-01-19"));
+}
+
+#[test]
+fn 알림은_때가_되면_한_번만_나오고_놓친_것은_끝나기_전까지_알린다() {
+    let dir = Dir::new("remind");
+    let mut s = dir.open();
+    let mut r = Reminder::default();
+    let mut due = |s: &mut Store, t: &str| r.due(s, at(t)).unwrap().into_iter().map(|a| a.title).collect::<Vec<_>>();
+    assert!(due(&mut s, "2027-01-05T08:00").is_empty());
+    s.create_event(ev("기본", "2027-01-05T10:00", "2027-01-05T11:00")).unwrap();
+    s.create_event(EventInput { remind: Some(60), ..ev("한 시간 전", "2027-01-05T10:00", "2027-01-05T11:00") }).unwrap();
+    s.create_event(EventInput { remind: Some(REMIND_OFF), ..ev("끔", "2027-01-05T10:00", "2027-01-05T11:00") }).unwrap();
+    s.create_event(EventInput { remind: Some(1440), ..every("FREQ=DAILY", "2027-01-06T10:00", "2027-01-06T10:30") }).unwrap();
+    s.create_event(EventInput { all_day: true, ..ev("종일", "2027-01-06T00:00", "2027-01-07T00:00") }).unwrap();
+    s.add_task(&Task { start: Some(at("2027-01-05T14:00")), ..task("할 일") }).unwrap();
+    s.add_task(&Task { start: Some(at("2027-01-05T14:00")), done_at: Some(at("2027-01-05T13:00")), ..task("끝낸 일") }).unwrap();
+    assert!(due(&mut s, "2027-01-05T08:59").is_empty());
+    assert_eq!(due(&mut s, "2027-01-05T09:00"), ["한 시간 전"]);
+    assert!(due(&mut s, "2027-01-05T09:00").is_empty());
+    assert_eq!(due(&mut s, "2027-01-05T09:50"), ["기본"]);
+    // 절전에서 깨어남: 시작했지만 끝나지 않은 것만, 앱을 다시 켜도 이어진다
+    drop(s);
+    let mut s = dir.open();
+    let mut r = Reminder::default();
+    let got: Vec<_> = r.due(&mut s, at("2027-01-05T14:10")).unwrap();
+    assert_eq!(got.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["할 일", "반복"]);
+    assert_eq!((got[0].text.as_str(), got[1].text.as_str()), ("14:00~14:30", "내일 10:00~10:30"));
+    // 5분 뒤 다시
+    r.snooze(got[0].clone(), at("2027-01-05T14:15"));
+    assert!(r.due(&mut s, at("2027-01-05T14:14")).unwrap().is_empty());
+    assert_eq!(r.due(&mut s, at("2027-01-05T14:15")).unwrap().len(), 1);
+    // 종일 일정은 당일 오전 9시
+    assert_eq!(r.due(&mut s, at("2027-01-06T08:59")).unwrap().len(), 0);
+    assert_eq!(r.due(&mut s, at("2027-01-06T09:00")).unwrap()[0].text, "오늘 종일");
 }

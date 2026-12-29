@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { call, inApp, openBackupDir, pickBackupDir } from '../lib/api';
+import { applySystem, call, inApp, openBackupDir, pickBackupDir, testAlert } from '../lib/api';
 import { on, toneVars } from '../lib/color';
 import { clock, dayLabel, dayOf, minutesOf, today } from '../lib/dates';
 import { PALETTE } from '../lib/color';
@@ -9,6 +9,7 @@ import { BASE_CATEGORY, type Backups, type Category, type Settings as S, type Tr
 import { animate, moving } from '../motion';
 import { categoryOf, change, HOUR, purge, refresh, saveSettings, say, setCategory, useApp, usePalette, type Tab } from '../state';
 import { Select } from './fields';
+import { RemindSelect } from './Remind';
 import { Colors, Icon, Modal, Seg, Sure, useLast, useThumb } from './parts';
 import { whenText } from './Popover';
 import { Templates } from './Templates';
@@ -99,6 +100,25 @@ function Grid() {
           {hourPick('근무 시작', s.work_start, 0, 12, (work_start) => saveSettings({ work_start }))}~{hourPick('근무 종료', s.work_end, 13, 24, (work_end) => saveSettings({ work_end }))}
         </div>
       </div>
+    </div>
+  );
+}
+
+const HOTKEYS = ['Ctrl+Alt+N', 'Ctrl+Alt+K', 'Ctrl+Shift+Space', 'Alt+Shift+N'];
+/** 알림과, 창을 닫았을 때의 동작 */
+function Alerts() {
+  const s = useApp((a) => a.settings);
+  const system = (patch: Partial<S>) => void saveSettings(patch).then(applySystem).then((bad) => bad.forEach((t) => say(t)));
+  return (
+    <div className="fl al">
+      <div><span>일정 알림</span><RemindSelect label="일정 알림" base={false} allDay={false} value={s.remind} onPick={(m) => saveSettings({ remind: m! })} /></div>
+      <div><span>종일 일정과 기한 알림</span><RemindSelect label="종일 일정 알림" base={false} allDay value={s.remind_day} onPick={(m) => saveSettings({ remind_day: m! })} /></div>
+      <p className="sm">일정마다 따로 바꿀 수 있습니다. 절전에서 깨어나면 놓친 알림 가운데 아직 끝나지 않은 일정만 알립니다.</p>
+      {inApp && <div><button className="btn o" onClick={() => void testAlert()}>알림 시험</button></div>}
+      <div><span>빠른 입력 단축키</span><Select label="빠른 입력 단축키" value={s.hotkey} onPick={(hotkey) => system({ hotkey })} options={[...HOTKEYS.map((k) => ({ value: k, name: k.replaceAll('+', ' ') })), { value: '', name: '쓰지 않음' }]} /></div>
+      <p className="sm">다른 프로그램을 쓰는 중에도 이 단축키로 한 줄 입력을 엽니다.</p>
+      <label className="chk"><input type="checkbox" className="ck" checked={s.tray} onChange={(e) => saveSettings({ tray: e.target.checked })} />창을 닫아도 트레이에 남아 알림과 공유를 계속하기</label>
+      <label className="chk"><input type="checkbox" className="ck" checked={s.autostart} onChange={(e) => system({ autostart: e.target.checked })} />Windows에 로그인할 때 자동으로 시작하기</label>
     </div>
   );
 }
@@ -244,7 +264,7 @@ function Backup() {
   );
 }
 
-const PANES = { env: Env, grid: Grid, cat: Categories, tpl: Templates, bin: Trash, backup: Backup };
+const PANES = { env: Env, grid: Grid, alert: Alerts, cat: Categories, tpl: Templates, bin: Trash, backup: Backup };
 
 export function Settings() {
   const tab = useApp((a) => a.tab);
@@ -271,6 +291,7 @@ export function Settings() {
           <h3>환경설정</h3>
           {item('env', '디자인')}
           {item('grid', '달력')}
+          {item('alert', '알림')}
           <h3>사용자 설정</h3>
           {item('cat', '카테고리', cats)}
           {item('tpl', '템플릿', tpl)}

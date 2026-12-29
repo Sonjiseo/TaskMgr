@@ -51,13 +51,13 @@ function Page({ event, closing }: { event: Occurrence; closing: React.RefObject<
     <>
       <div className="scr"><div className="paper">
         <h2><i className="dot" style={{ '--ec': colorOf(event) } as React.CSSProperties} />{event.title}</h2>
-        <p className="sm">{whenText(event)}{event.location && `, ${event.location}`}{event.rrule && '. 반복 일정이지만 이 날짜에만 기록됩니다'}</p>
+        <p className="sm">{whenText(event)}{event.location && `, ${event.location}`}{!!event.task && '. 할 일의 기록입니다'}{event.rrule && '. 반복 일정이지만 이 날짜에만 기록됩니다'}</p>
         <RichEditor rich={rich} />
       </div></div>
       <div className="ft">
         <span className={state.bad ? 'err' : 'sm'} role="status">{state.text}</span><span className="sp" />
         <button className="btn" onClick={() => navigator.clipboard.writeText(toMarkdown(rich.editor.getJSON())).then(() => say('마크다운으로 복사했습니다'), () => say('복사하지 못했습니다'))}>마크다운 복사</button>
-        <button className="btn" data-edit>일정 편집</button>
+        <button className="btn" data-edit>{event.task ? '할 일 편집' : '일정 편집'}</button>
         <button className="btn k" data-close>닫기</button>
       </div>
     </>

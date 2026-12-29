@@ -5,7 +5,9 @@ mod backup;
 mod db;
 pub mod images;
 mod model;
+pub mod remind;
 mod repeat;
+mod search;
 mod store;
 
 pub use model::*;

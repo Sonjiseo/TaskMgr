@@ -10,14 +10,20 @@ use tauri::{
     http,
     ipc::{InvokeBody, Request},
     webview::PageLoadEvent,
-    AppHandle, Manager, State,
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent,
 };
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_window_state::StateFlags;
 use team_calendar::{
     api::{self, Command},
     images,
-    Store,
+    remind::{Alert, Reminder},
+    Settings, Store,
 };
 
 /// 데이터를 열지 못해도 이유를 화면에 보여줄 수 있도록 오류를 함께 담아 둔다.
@@ -67,6 +73,183 @@ async fn open_link(app: AppHandle, url: String) -> Result<(), String> {
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// 화면이 처리할 일. 창이 아직 없을 수 있으므로 담아 두고 화면이 가져가게 한다.
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Ask {
+    /// 빠른 입력 열기
+    Quick,
+    /// 알림에서 고른 일정 열기
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Open { alert: Alert },
+    /// 토스트를 띄울 수 없는 환경에서 화면 안에 알리기
+    Alert { alert: Alert },
+    /// 시작할 때 되지 않은 일
+    Notice { text: String },
+}
+
+#[derive(Default)]
+struct Asks(Mutex<Vec<Ask>>);
+
+#[tauri::command]
+fn take_asks(asks: State<Asks>) -> Vec<Ask> {
+    std::mem::take(&mut asks.0.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn ask(app: &AppHandle, what: Ask) {
+    app.state::<Asks>().0.lock().unwrap_or_else(PoisonError::into_inner).push(what);
+    let _ = app.emit("ask", ());
+}
+
+/// 창을 보여준다. 숨긴 채로 시작했으면 이때 처음 만든다.
+fn show(app: &AppHandle) {
+    let w = app.get_webview_window("main").or_else(|| {
+        let config = app.config().app.windows.first()?;
+        WebviewWindowBuilder::from_config(app, config).ok()?.build().ok()
+    });
+    if let Some(w) = w {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        let _ = fit_screen(&w);
+    }
+}
+
+fn settings(app: &AppHandle) -> Settings {
+    with(&app.state::<Shared>(), |s| s.settings()).unwrap_or_default()
+}
+
+fn set_hotkey(app: &AppHandle, key: &str) -> Option<String> {
+    let keys = app.global_shortcut();
+    let _ = keys.unregister_all();
+    (!key.is_empty() && keys.register(key).is_err())
+        .then(|| format!("{key} 단축키는 다른 프로그램이 쓰고 있습니다. 설정의 알림에서 다른 것을 고르세요"))
+}
+
+/// 단축키와 자동 시작을 설정에 맞춘다. 되지 않은 것은 이유를 돌려준다.
+#[tauri::command]
+async fn apply_system(app: AppHandle) -> Vec<String> {
+    let set = settings(&app);
+    let mut bad = Vec::from_iter(set_hotkey(&app, &set.hotkey));
+    // 개발용 빌드는 시작 프로그램에 넣지 않는다
+    if cfg!(all(windows, not(debug_assertions))) {
+        let auto = app.autolaunch();
+        if auto.is_enabled().unwrap_or(false) != set.autostart {
+            let done = if set.autostart { auto.enable() } else { auto.disable() };
+            if done.is_err() {
+                bad.push("자동 시작을 바꾸지 못했습니다. 회사 정책으로 막혀 있을 수 있습니다".into());
+            }
+        }
+    }
+    bad
+}
+
+#[tauri::command]
+async fn test_alert(app: AppHandle) {
+    let now = chrono::Local::now().naive_local();
+    let alert = Alert { id: String::new(), date: now.date(), title: "알림 시험".into(), text: "일정 알림은 이렇게 나옵니다".into(), end: now };
+    notify(&app, &alert);
+}
+
+fn notify(app: &AppHandle, alert: &Alert) {
+    if let Err(e) = toast(app, alert) {
+        eprintln!("토스트를 띄우지 못했습니다: {e}");
+        ask(app, Ask::Alert { alert: alert.clone() });
+    }
+}
+
+const SNOOZE: i64 = 5;
+
+#[tauri::command]
+async fn snooze(app: AppHandle, alert: Alert) {
+    let at = chrono::Local::now().naive_local() + chrono::Duration::minutes(SNOOZE);
+    app.state::<Mutex<Reminder>>().lock().unwrap_or_else(PoisonError::into_inner).snooze(alert, at);
+}
+
+#[cfg(windows)]
+fn toast(app: &AppHandle, alert: &Alert) -> Result<(), String> {
+    use tauri_winrt_notification::{Duration, Toast};
+    // 설치하지 않고 실행하면 Windows가 앱을 알아보지 못해 토스트가 뜨지 않으므로 대신할 ID를 쓴다
+    let id = if tauri::is_dev() { Toast::POWERSHELL_APP_ID } else { &app.config().identifier };
+    let (app, alert) = (app.clone(), alert.clone());
+    Toast::new(id)
+        .title(&alert.title)
+        .text1(&alert.text)
+        .duration(Duration::Long)
+        .add_button("5분 뒤 다시", "snooze")
+        .add_button("열기", "open")
+        .on_activated(move |action| {
+            if action.as_deref() == Some("snooze") {
+                tauri::async_runtime::spawn(snooze(app.clone(), alert.clone()));
+            } else {
+                show(&app);
+                ask(&app, Ask::Open { alert: alert.clone() });
+            }
+            Ok(())
+        })
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn toast(_: &AppHandle, _: &Alert) -> Result<(), String> {
+    Err("Windows에서만 됩니다".into())
+}
+
+/// 한꺼번에 많이 나오면(절전에서 깨어난 뒤 등) 하나로 모은다.
+fn gather(list: Vec<Alert>) -> Vec<Alert> {
+    if list.len() <= 3 {
+        return list;
+    }
+    let names: Vec<_> = list.iter().take(4).map(|a| a.title.as_str()).collect();
+    let more = if list.len() > 4 { format!(" 외 {}개", list.len() - 4) } else { String::new() };
+    vec![Alert { title: format!("알림 {}개", list.len()), text: names.join(", ") + &more, ..list[0].clone() }]
+}
+
+fn watch_reminders(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        let now = chrono::Local::now().naive_local();
+        let found = {
+            let reminder = app.state::<Mutex<Reminder>>();
+            let mut reminder = reminder.lock().unwrap_or_else(PoisonError::into_inner);
+            with(&app.state::<Shared>(), |s| reminder.due(s, now))
+        };
+        for a in gather(found.unwrap_or_default()) {
+            notify(&app, &a);
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    });
+}
+
+fn tray(app: &tauri::App) -> tauri::Result<()> {
+    let item = |id: &str, name: &str| MenuItem::with_id(app, id, name, true, None::<&str>);
+    let mut tray = TrayIconBuilder::new()
+        .tooltip("캘린더")
+        .menu(&Menu::with_items(app, &[&item("open", "열기")?, &item("quick", "빠른 입력")?, &item("quit", "종료")?])?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, e| match e.id.as_ref() {
+            "open" => show(app),
+            "quick" => quick(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                show(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+fn quick(app: &AppHandle) {
+    show(app);
+    ask(app, Ask::Quick);
+}
+
 /// 화면보다 큰 창은 아래쪽 단추가 가려지므로 화면에 맞춘다. 배율이 높은 노트북에서 처음 열 때 생긴다.
 fn fit_screen(w: &tauri::WebviewWindow) -> tauri::Result<()> {
     let Some(screen) = w.current_monitor()?.or(w.primary_monitor()?) else { return Ok(()) };
@@ -80,16 +263,27 @@ fn fit_screen(w: &tauri::WebviewWindow) -> tauri::Result<()> {
     w.maximize()
 }
 
+/// 자동 시작할 때 붙는 인자
+const HIDDEN: &str = "--hidden";
+
 fn main() {
     tauri::Builder::default()
         // 두 번 실행하면 이미 떠 있는 창을 보여준다
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            show(app);
         }))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // 숨긴 상태는 기억하지 않는다
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::all() & !StateFlags::VISIBLE).build())
+        .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, e| {
+                    if e.state() == ShortcutState::Pressed {
+                        quick(app);
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .register_asynchronous_uri_scheme_protocol("img", |ctx, req, out| {
@@ -108,7 +302,18 @@ fn main() {
                 out.respond(res.body(body).expect("올바른 응답"));
             });
         })
-        .invoke_handler(tauri::generate_handler![call, pick_backup_dir, open_backup_dir, save_image, open_link])
+        .invoke_handler(tauri::generate_handler![call, pick_backup_dir, open_backup_dir, save_image, open_link, take_asks, apply_system, snooze, test_alert])
+        .on_window_event(|w, e| {
+            // 창을 닫아도 트레이에 남아 알림을 계속한다
+            if let WindowEvent::CloseRequested { api, .. } = e {
+                if settings(w.app_handle()).tray {
+                    api.prevent_close();
+                    let _ = w.hide();
+                } else {
+                    w.app_handle().exit(0);
+                }
+            }
+        })
         // 창을 만든 직후에는 크기를 알 수 없는 환경이 있어, 화면을 읽은 뒤에 한 번 더 맞춘다
         .on_page_load(|view, load| {
             if load.event() == PageLoadEvent::Finished {
@@ -118,14 +323,32 @@ fn main() {
             }
         })
         .setup(|app| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = fit_screen(&w);
-            }
             let dir = app.path().app_data_dir()?;
             let store: Shared = Arc::new(Mutex::new(
                 Store::open(&dir).map_err(|e| format!("{e}\n데이터 위치: {}", dir.display())),
             ));
             app.manage(store.clone());
+            app.manage(Asks::default());
+            app.manage(Mutex::new(Reminder::default()));
+            let handle = app.handle().clone();
+            // 설치한 뒤 처음에만 자동 시작을 켠다. 그 뒤로는 작업 관리자에서 끈 것도 존중한다
+            let first = with(&store, |s| s.once("autostart")).unwrap_or(false);
+            if first {
+                let app = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    for text in apply_system(app.clone()).await {
+                        ask(&app, Ask::Notice { text });
+                    }
+                });
+            } else if let Some(text) = set_hotkey(&handle, &settings(&handle).hotkey) {
+                ask(&handle, Ask::Notice { text });
+            }
+            tray(app)?;
+            // 로그인할 때 시작했으면 창을 띄우지 않는다
+            if !std::env::args().any(|a| a == HIDDEN) {
+                show(&handle);
+            }
+            watch_reminders(handle);
             std::thread::spawn(move || loop {
                 if let Err(e) = with(&store, Store::housekeeping) {
                     eprintln!("정리와 백업 실패: {e}");
@@ -134,6 +357,12 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("앱을 시작하지 못했습니다");
+        .build(tauri::generate_context!())
+        .expect("앱을 시작하지 못했습니다")
+        .run(|_, e| {
+            // 창이 하나도 없어도 트레이에 남는다. 종료를 고르면 code가 있다
+            if let RunEvent::ExitRequested { code: None, api, .. } = e {
+                api.prevent_exit();
+            }
+        });
 }

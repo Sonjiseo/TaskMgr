@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
-import type { Command } from './types';
+import { listen } from '@tauri-apps/api/event';
+import type { Alert, Command } from './types';
 
 const DEV = import.meta.env.VITE_API ?? 'http://127.0.0.1:1421';
 
@@ -12,6 +13,20 @@ export async function call<T = null>(command: Command): Promise<T> {
   if (!res.ok) throw out;
   return out;
 }
+
+export type Ask = { kind: 'quick' } | { kind: 'open' | 'alert'; alert: Alert } | { kind: 'notice'; text: string };
+/** 트레이, 단축키, 알림에서 화면에 부탁한 일 */
+export function onAsk(run: (a: Ask) => void) {
+  if (!inApp) return () => {};
+  const take = () => void invoke<Ask[]>('take_asks').then((l) => l.forEach(run));
+  const off = listen('ask', take);
+  take();
+  return () => void off.then((f) => f());
+}
+export const snooze = (alert: Alert) => invoke<void>('snooze', { alert });
+export const testAlert = () => invoke<void>('test_alert');
+/** 단축키와 자동 시작을 저장된 설정에 맞추고, 되지 않은 이유를 돌려준다 */
+export const applySystem = () => (inApp ? invoke<string[]>('apply_system') : Promise.resolve([]));
 
 export const pickBackupDir = () => invoke<boolean>('pick_backup_dir');
 export const openBackupDir = () => invoke<void>('open_backup_dir');

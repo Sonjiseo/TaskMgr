@@ -6,7 +6,7 @@ use chrono::NaiveDate;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{Category, EventInput, Result, Scope, Settings, Store, Template};
+use crate::{Category, EventInput, Result, Scope, Settings, Store, Task, Template};
 
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -19,6 +19,11 @@ pub enum Command {
     DeleteEvent { id: String, date: NaiveDate, scope: Scope },
     RestoreEvent { id: String },
     Purge { ids: Vec<String> },
+    AddTask { task: Task },
+    SetTask { task: Task },
+    DeleteTask { id: String },
+    /// 제목, 장소, 본문, 카테고리 이름에서 찾는다
+    Search { q: String },
     AddCategory { name: String, color: String },
     SetCategory { category: Category },
     MoveCategory { id: String, by: isize },
@@ -42,6 +47,7 @@ pub fn run(store: &mut Store, command: Command) -> Result<Value> {
             "categories": store.categories()?,
             "counts": store.counts()?,
             "events": store.occurrences(from, to)?,
+            "tasks": store.tasks(from, to)?,
             "trash": store.trash()?,
             "templates": store.templates()?,
         }),
@@ -51,6 +57,10 @@ pub fn run(store: &mut Store, command: Command) -> Result<Value> {
         DeleteEvent { id, date, scope } => json!(store.delete_event(&id, date, scope)?),
         RestoreEvent { id } => json!(store.restore_event(&id)?),
         Purge { ids } => json!(store.purge(&ids)?),
+        AddTask { task } => json!(store.add_task(&task)?),
+        SetTask { task } => json!(store.set_task(&task)?),
+        DeleteTask { id } => json!(store.delete_task(&id)?),
+        Search { q } => json!(store.search(&q)?),
         AddCategory { name, color } => json!(store.add_category(&name, &color)?),
         SetCategory { category } => json!(store.set_category(&category)?),
         MoveCategory { id, by } => json!(store.move_category(&id, by)?),

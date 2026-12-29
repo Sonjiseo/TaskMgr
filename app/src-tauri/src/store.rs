@@ -10,11 +10,13 @@ use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    db, repeat, Category, Error, Event, EventInput, Occurrence, Result, Scope, Settings, Template, TrashItem,
+    db, repeat, Category, Error, Event, EventInput, Occurrence, Result, Scope, Settings, Task, Template, TrashItem,
     BASE_CATEGORY,
 };
 
 const TRASH_DAYS: i64 = 7;
+/// 화면에서 할 일을 일정과 같은 목록에 넣을 때 ID 앞에 붙인다
+pub(crate) const TASK: &str = "task:";
 const DAY: i64 = 24 * 60 * 60;
 
 pub struct Store {
@@ -204,6 +206,13 @@ impl Store {
     /// 본문만 바꾼다. 쓰는 동안 계속 부르므로 이어지는 저장은 한 번에 되돌린다.
     /// 그날의 기록이라서 반복 일정이면 그 회차를 떼어내 적고, 앞으로 쓸 ID를 돌려준다.
     pub fn set_body(&mut self, id: &str, date: NaiveDate, body: &str) -> Result<String> {
+        if let Some(task) = id.strip_prefix(TASK) {
+            self.change(Some(format!("body:{id}")), |tx| {
+                tx.execute("UPDATE tasks SET body = ?2 WHERE id = ?1", [task, body])?;
+                Ok(())
+            })?;
+            return Ok(id.into());
+        }
         let old = db::find(&self.db, id)?.ok_or_else(missing)?;
         if old.input.rrule.is_some() {
             let input = EventInput { body: body.into(), rrule: None, repeat_until: None, ..repeat::at(&old, date) };
@@ -258,6 +267,43 @@ impl Store {
         Ok(trash_id)
     }
 
+    // ---------- 할 일 ----------
+
+    /// 남은 할 일 모두와, 최근 2주 동안 끝냈거나 `from`부터 `to` 전날 사이에 있는 할 일
+    pub fn tasks(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<Task>> {
+        let recent = Local::now().date_naive() - chrono::Duration::days(14);
+        db::tasks(
+            &self.db,
+            "deleted_at IS NULL AND (done_at IS NULL OR done_at >= ?1 OR (done_at >= ?2 AND done_at < ?3)
+               OR (coalesce(start, due) >= ?2 AND coalesce(start, due) < ?3))",
+            [recent, from, to].map(|d| d.to_string()),
+        )
+    }
+
+    pub fn add_task(&mut self, t: &Task) -> Result<String> {
+        t.check()?;
+        let id = new_id();
+        self.change(None, |tx| db::put_task(tx, &Task { id: id.clone(), ..t.clone() }))?;
+        Ok(id)
+    }
+
+    pub fn set_task(&mut self, t: &Task) -> Result<()> {
+        t.check()?;
+        self.change(None, |tx| {
+            if db::tasks(tx, "id = ?1 AND deleted_at IS NULL", [&t.id])?.is_empty() {
+                return Err(Error::invalid("할 일을 찾을 수 없습니다. 이미 삭제되었습니다"));
+            }
+            db::put_task(tx, t)
+        })
+    }
+
+    pub fn delete_task(&mut self, id: &str) -> Result<()> {
+        self.change(None, |tx| {
+            tx.execute("UPDATE tasks SET deleted_at = ?2 WHERE id = ?1", params![id, Local::now().timestamp()])?;
+            Ok(())
+        })
+    }
+
     // ---------- 휴지통 ----------
 
     pub fn trash(&self) -> Result<Vec<TrashItem>> {
@@ -267,21 +313,40 @@ impl Store {
             .prepare("SELECT id, scope, date, payload, deleted_at FROM trash ORDER BY deleted_at DESC, rowid DESC")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, db::date(r, 2)?, r.get(3)?, r.get(4)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        rows.into_iter()
+        let days_left = |at: i64| (at + TRASH_DAYS * DAY - now + DAY - 1) / DAY;
+        let mut out: Vec<(i64, TrashItem)> = rows
+            .into_iter()
             .filter(|r| r.4 + TRASH_DAYS * DAY > now)
             .map(|(id, scope, date, payload, at)| {
                 let p: Payload = serde_json::from_str(&payload)?;
-                Ok(TrashItem {
+                Ok((at, TrashItem {
                     id,
                     scope: serde_json::from_str(&scope)?,
-                    days_left: (at + TRASH_DAYS * DAY - now + DAY - 1) / DAY,
+                    days_left: days_left(at),
                     event: occurrence(&p.event, date.expect("NOT NULL")),
-                })
+                }))
             })
-            .collect()
+            .collect::<Result<_>>()?;
+        for t in db::tasks(&self.db, "deleted_at > ?1", [now - TRASH_DAYS * DAY])? {
+            let at: i64 = self.db.query_row("SELECT deleted_at FROM tasks WHERE id = ?1", [&t.id], |r| r.get(0))?;
+            let id = format!("{TASK}{}", t.id);
+            // 날짜가 없는 할 일은 지운 날을 대신 보여준다
+            let day = chrono::DateTime::from_timestamp(at, 0).unwrap_or_default().with_timezone(&Local).date_naive();
+            let input = t.place().unwrap_or_else(|| Task { due: Some(day), ..t }.place().expect("기한이 있다"));
+            let event = Occurrence { id: id.clone(), date: input.start.date(), input };
+            out.push((at, TrashItem { id, scope: Scope::All, days_left: days_left(at), event }));
+        }
+        out.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        Ok(out.into_iter().map(|(_, t)| t).collect())
     }
 
     pub fn restore_event(&mut self, trash_id: &str) -> Result<()> {
+        if let Some(id) = trash_id.strip_prefix(TASK) {
+            return self.change(None, |tx| {
+                let n = tx.execute("UPDATE tasks SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL", [id])?;
+                if n == 0 { Err(Error::invalid("휴지통에 없는 할 일입니다")) } else { Ok(()) }
+            });
+        }
         self.change(None, |tx| {
             let (scope, date, payload): (String, Option<NaiveDate>, String) = tx
                 .query_row("SELECT scope, date, payload FROM trash WHERE id = ?1", [trash_id], |r| {
@@ -354,7 +419,10 @@ impl Store {
     pub fn purge(&mut self, ids: &[String]) -> Result<()> {
         let tx = self.db.transaction()?;
         for id in ids {
-            tx.execute("DELETE FROM trash WHERE id = ?1", [id])?;
+            match id.strip_prefix(TASK) {
+                Some(id) => tx.execute("DELETE FROM tasks WHERE id = ?1 AND deleted_at IS NOT NULL", [id])?,
+                None => tx.execute("DELETE FROM trash WHERE id = ?1", [id])?,
+            };
         }
         db::forget_undo(&tx)?;
         tx.commit()?;
@@ -365,6 +433,7 @@ impl Store {
     fn purge_expired(&mut self) -> Result<()> {
         let limit = Local::now().timestamp() - TRASH_DAYS * DAY;
         self.db.execute("DELETE FROM trash WHERE deleted_at <= ?1", [limit])?;
+        self.db.execute("DELETE FROM tasks WHERE deleted_at <= ?1", [limit])?;
         Ok(())
     }
 
@@ -420,6 +489,7 @@ impl Store {
         }
         self.change(None, |tx| {
             tx.execute("UPDATE events SET category_id = ?2 WHERE category_id = ?1", [id, BASE_CATEGORY])?;
+            tx.execute("UPDATE tasks SET category_id = ?2 WHERE category_id = ?1", [id, BASE_CATEGORY])?;
             tx.execute("UPDATE templates SET category_id = ?2 WHERE category_id = ?1", [id, BASE_CATEGORY])?;
             tx.execute("DELETE FROM categories WHERE id = ?1", [id])?;
             Ok(())
@@ -489,6 +559,16 @@ impl Store {
         db::set_meta(&self.db, "settings", &serde_json::to_string(s)?)
     }
 
+    /// 처음 한 번만 `true`
+    pub fn once(&mut self, key: &str) -> Result<bool> {
+        let key = format!("once:{key}");
+        let first = db::meta(&self.db, &key)?.is_none();
+        if first {
+            db::set_meta(&self.db, &key, "1")?;
+        }
+        Ok(first)
+    }
+
     /// 앱을 켤 때와 그 뒤로 이따금 실행한다.
     pub fn housekeeping(&mut self) -> Result<()> {
         self.purge_expired()?;
@@ -497,7 +577,7 @@ impl Store {
     }
 }
 
-fn occurrence(e: &Event, date: NaiveDate) -> Occurrence {
+pub(crate) fn occurrence(e: &Event, date: NaiveDate) -> Occurrence {
     Occurrence { id: e.id.clone(), date, input: repeat::at(e, date) }
 }
 

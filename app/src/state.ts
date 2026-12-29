@@ -1,14 +1,15 @@
 import { flushSync } from 'react-dom';
 import { create } from 'zustand';
 import { call } from './lib/api';
-import { addDays, addMonths, dayOf, daysFrom, isWeekend, minutesOf, monthStart, nowWall, today, wall, weekStart, diffDays, type Day, type Wall } from './lib/dates';
+import { addDays, addMonths, minutesBetween, dayOf, daysFrom, isWeekend, minutesOf, monthStart, nowWall, today, wall, weekStart, diffDays, type Day, type Wall } from './lib/dates';
 import { paletteOf } from './lib/themes';
+import { placed } from './lib/layout';
 import { everyDay } from './lib/repeat';
-import type { Category, Command, Data, EventInput, Occurrence, Scope, Settings, Template } from './lib/types';
+import type { Category, Command, Data, EventInput, Occurrence, Scope, Settings, Task, Template } from './lib/types';
 import { morph, setMotion, transition } from './motion';
 
 export type View = 'month' | 'week' | 'day' | 'list';
-export type Tab = 'env' | 'grid' | 'cat' | 'tpl' | 'bin' | 'backup';
+export type Tab = 'env' | 'grid' | 'alert' | 'cat' | 'tpl' | 'bin' | 'backup';
 export interface Rect { left: number; top: number; right: number; bottom: number }
 
 /** 시간표 위에 떠 있는 미리보기. 끌고 있거나, 새 일정의 제목을 입력하는 동안 보인다. */
@@ -19,10 +20,12 @@ export interface Fly { x: number; y: number; title: string; color: string }
 export type Pop =
   | { kind: 'new'; key: number; day: Day; start: number; end: number; allDay: boolean; rect: Rect }
   | { kind: 'show'; key: number; event: Occurrence; rect: Rect }
+  | { kind: 'task'; key: number; task: Task; rect: Rect }
   /** 월 보기의 `n개 더` */
   | { kind: 'more'; key: number; day: Day; rect: Rect };
 export interface Editing { key: number; id: string | null; date: Day; input: EventInput }
-interface Snack { key: number; text: string; undo?: boolean; action?: { name: string; run: () => void } }
+interface Act { name: string; run: () => void }
+interface Snack { key: number; text: string; undo?: boolean; action?: Act; also?: Act }
 interface Asking { key: number; verb: string; event: Occurrence; scopes: Scope[]; done: (s: Scope) => void }
 
 interface State extends Data {
@@ -40,6 +43,10 @@ interface State extends Data {
   /** 기록을 쓰고 있는 일정 */
   noting: { key: number; event: Occurrence } | null;
   reporting: boolean;
+  /** 검색과 빠른 입력 */
+  finding: boolean;
+  /** 할 일 목록을 펼쳤는지 */
+  side: boolean;
   tab: Tab | null;
   /** 설정에서 고른 카테고리 */
   picked: string;
@@ -55,9 +62,9 @@ interface State extends Data {
 const media = matchMedia('(prefers-color-scheme:dark)');
 export const useApp = create<State>(() => ({
   ready: false, broken: null, dark: media.matches, view: innerWidth < 640 ? 'day' : 'week', cur: today(), now: nowWall(),
-  settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18 },
-  categories: [], counts: {}, events: [], trash: [], templates: [],
-  pop: null, editing: null, asking: null, noting: null, reporting: false, tab: null, picked: 'base', pickedTemplate: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
+  settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18, remind: 10, remind_day: -540, hotkey: '', tray: true, autostart: true },
+  categories: [], counts: {}, events: [], tasks: [], trash: [], templates: [],
+  pop: null, editing: null, asking: null, noting: null, reporting: false, finding: false, side: JSON.parse(localStorage.getItem('tasks') ?? 'null') ?? innerWidth >= 1500, tab: null, picked: 'base', pickedTemplate: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
 }));
 const get = useApp.getState;
 const set = useApp.setState;
@@ -97,6 +104,7 @@ async function load(apply: (update: () => void) => void) {
     view === 'month' ? [addDays(monthStart(cur), -7), addDays(addMonths(cur, 1), 14)] : [addDays(cur, -7), addDays(cur, 15)];
   const data = await call<Data>({ cmd: 'load', from, to });
   if (n !== latest) return;
+  data.events.push(...data.tasks.flatMap((t) => placed(t) ?? []));
   apply(() => set((s) => ({ ...data, view, cur, ready: true, broken: null, now: nowWall(), dark: isDark(data.settings), pop: s.pop })));
   setMotion(data.settings.motion);
 }
@@ -139,10 +147,10 @@ export const jump = (day: Day) => {
 // ---------- 알림줄 ----------
 
 let snackTimer = 0;
-export function say(text: string, more: Pick<Snack, 'undo' | 'action'> = {}) {
+export function say(text: string, more: Pick<Snack, 'undo' | 'action' | 'also'> = {}, ms = 6000) {
   clearTimeout(snackTimer);
   set({ snack: { key: nextKey(), text, ...more } });
-  snackTimer = window.setTimeout(() => set({ snack: null }), 6000);
+  snackTimer = window.setTimeout(() => set({ snack: null }), ms);
 }
 export const hush = () => set({ snack: null });
 
@@ -186,7 +194,7 @@ export function saveSettings(patch: Partial<Settings>, at?: { x: number; y: numb
   else if (patch.accent !== undefined || patch.shape) transition('fade', update);
   else update();
   setMotion(settings.motion);
-  queue = queue.then(() => call({ cmd: 'set_settings', settings })).catch(fail);
+  return (queue = queue.then(() => call({ cmd: 'set_settings', settings })).catch(fail));
 }
 
 export const setCategory = (c: Category) => {
@@ -210,9 +218,9 @@ export const setTemplate = (t: Template) => {
 export const blank = (day: Day, startMin: number, endMin: number, allDay = false): EventInput => ({
   category_id: (get().categories.find((c) => c.visible) ?? get().categories[0]).id,
   title: '', location: '', body: '', all_day: allDay,
-  start: wall(day, allDay ? 0 : startMin), end: wall(day, allDay ? 1440 : endMin), rrule: null, repeat_until: null,
+  start: wall(day, allDay ? 0 : startMin), end: wall(day, allDay ? 1440 : endMin), rrule: null, repeat_until: null, remind: null, private: false,
 });
-export const inputOf = ({ id: _id, date: _date, ...input }: Occurrence): EventInput => input;
+export const inputOf = ({ id: _id, date: _date, task: _task, ...input }: Occurrence): EventInput => input;
 
 export const createEvent = (input: EventInput) =>
   change({ cmd: 'create_event', event: { ...input, title: input.title.trim() || '제목 없음' } }, '일정을 만들었습니다', { day: dayOf(input.start), start: input.start });
@@ -226,7 +234,30 @@ function ask(event: Occurrence, verb: string, scopes: Scope[], done: (s: Scope) 
   set({ asking: { key: nextKey(), event, verb, scopes, done } });
 }
 
+// ---------- 할 일 ----------
+
+export const saveTask = (task: Task, message?: string) => {
+  const at = placed(task);
+  return change({ cmd: 'set_task', task }, message, at ? { day: at.date, start: at.start } : undefined);
+};
+export const finishTask = (t: Task) => saveTask({ ...t, done_at: t.done_at ? null : nowWall() }, t.done_at ? '다시 할 일로 바꿨습니다' : `‘${t.title}’ 끝냈습니다`);
+export const addTask = (task: Partial<Task> & { title: string }) =>
+  change<string>({ cmd: 'add_task', task: { id: '', category_id: todoCategory(), body: '', due: null, start: null, minutes: 30, done_at: null, remind: null, ...task } }, '할 일을 추가했습니다');
+/** 따로 고르지 않은 할 일은 `할 일` 카테고리에 넣는다. 지웠으면 첫 카테고리다. */
+const todoCategory = () => categoryOf(get().categories, 'todo').id;
+export const openTask = (task: Task, rect: Rect) => set({ ghost: null, pop: { kind: 'task', key: nextKey(), task, rect } });
+export const removeTask = (t: Task) => change({ cmd: 'delete_task', id: t.id }, '휴지통으로 옮겼습니다', undefined, () => ({ name: '완전히 삭제', run: () => void purge([`task:${t.id}`]) }));
+export const toggleSide = () => {
+  const side = !get().side;
+  localStorage.setItem('tasks', String(side));
+  set({ side });
+};
+
 export function updateEvent(event: Occurrence, input: EventInput, message: string) {
+  if (event.task) {
+    const day = dayOf(input.start);
+    return void saveTask({ ...event.task, ...(input.all_day ? { due: day, start: null } : { start: input.start, minutes: minutesBetween(input.start, input.end) }) }, message);
+  }
   const rule = input.rrule !== event.rrule || input.repeat_until !== event.repeat_until;
   const moved = dayOf(input.start) !== event.date;
   // 반복 규칙을 바꾸면 하루만 바꿀 수 없고, 매일 하는 일정을 다른 날로 옮기면 그날만 바꾼다
@@ -252,7 +283,19 @@ export const purge = async (ids: string[]) => {
   say('완전히 삭제했습니다');
 };
 
-export const edit = (e: Occurrence) => set({ pop: null, ghost: null, editing: { key: nextKey(), id: e.id, date: e.date, input: inputOf(e) } });
+export const edit = (e: Occurrence) => e.task ? openTask({ ...e.task, body: e.body }, center()) : set({ pop: null, ghost: null, editing: { key: nextKey(), id: e.id, date: e.date, input: inputOf(e) } });
+/** 날짜가 없는 할 일도 일정처럼 다룰 수 있게 오늘에 놓는다 */
+export const taskEvent = (t: Task): Occurrence => placed(t) ?? { ...placed({ ...t, due: dayOf(get().now) })!, task: t };
+/** 그 날짜로 옮겨 가서 보여준다 */
+export async function reveal(e: Occurrence) {
+  jump(e.date);
+  await new Promise((r) => setTimeout(r, 450));
+  const el = document.querySelector(`[data-k="${CSS.escape(`${e.id}|${e.date}`)}"]`);
+  el?.scrollIntoView({ block: 'center' });
+  const rect = el?.getBoundingClientRect() ?? center();
+  if (e.task) openTask(e.task, rect);
+  else set({ pop: { kind: 'show', key: nextKey(), event: e, rect } });
+}
 export const note = (event: Occurrence) => set({ pop: null, ghost: null, noting: { key: nextKey(), event } });
 /** 쓰는 동안 저장한다. 달력은 창을 닫을 때 다시 읽는다. */
 export function saveBody(id: string, date: Day, body: string): Promise<string> {

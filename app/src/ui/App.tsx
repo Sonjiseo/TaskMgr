@@ -2,21 +2,24 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { legible, on, toneVars } from '../lib/color';
 import { dayOf, parts, WEEKDAYS, weekday } from '../lib/dates';
+import { onAsk, snooze, type Ask } from '../lib/api';
 import { keyOf } from '../lib/layout';
 import { repeatName } from '../lib/repeat';
 import { accentOf, paletteOf, themeOf } from '../lib/themes';
-import type { Scope } from '../lib/types';
+import type { Alert, Scope } from '../lib/types';
 import { moving } from '../motion';
-import { closePop, go, HOUR, hush, jump, newEvent, setCategory, setView, start, undo, useApp, visibleDays, type View, usePalette } from '../state';
+import { closePop, go, HOUR, hush, jump, newEvent, reveal, say, setCategory, taskEvent, toggleSide, setView, start, undo, useApp, visibleDays, type View, usePalette } from '../state';
 import { Calendar } from './Calendar';
 import { cancelDrag, listen } from './drag';
 import { Editor } from './Editor';
 import { MonthGrid } from './fields';
 import { Icon, Modal, Seg, useLast } from './parts';
 import { Note } from './Note';
+import { Palette } from './Palette';
 import { Popover } from './Popover';
 import { Report } from './Report';
 import { addCategory, Settings } from './Settings';
+import { Tasks } from './Tasks';
 
 const VIEWS: [View, string][] = [['month', '월'], ['week', '주'], ['day', '일'], ['list', '목록']];
 
@@ -40,6 +43,7 @@ function Mini() {
   return <MonthGrid at={cur} onPick={jump} mark={(d) => (shown.has(d) ? 'in-range' : '')} />;
 }
 
+const find = () => { closePop(); if (!useApp.getState().snack?.also) hush(); useApp.setState({ finding: true }); };
 const openReport = () => { closePop(); useApp.setState({ reporting: true }); };
 
 function Side() {
@@ -91,7 +95,7 @@ function AskScope() {
 function SnackBar() {
   const snack = useApp((s) => s.snack);
   const last = useLast(snack);
-  useApp((s) => [s.tab, s.editing, s.asking, s.noting, s.reporting].map(Boolean).join());
+  useApp((s) => [s.tab, s.editing, s.asking, s.noting, s.reporting, s.finding].map(Boolean).join());
   const [host, setHost] = useState<Element>(document.body);
   useLayoutEffect(() => {
     const top = [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body;
@@ -104,7 +108,7 @@ function SnackBar() {
           <span>{last.text}</span>
           <span style={{ display: 'flex' }}>
             {last.undo && <button onClick={undo}>되돌리기</button>}
-            {last.action && <button onClick={() => { hush(); last.action!.run(); }}>{last.action.name}</button>}
+            {[last.action, last.also].map((a) => a && <button key={a.name} onClick={() => { hush(); a.run(); }}>{a.name}</button>)}
           </span>
         </>
       )}
@@ -117,12 +121,32 @@ function Fly() {
   return <div className="fly" style={{ ...toneVars(fly.color, settings.shape, palette), transform: `translate(${fly.x + 10}px,${fly.y + 8}px)` }}>{fly.title}</div>;
 }
 
+const openAlert = (a: Alert) => {
+  const { events, tasks } = useApp.getState();
+  if (!a.id) return;
+  const task = tasks.find((t) => `task:${t.id}` === a.id), event = task ? taskEvent(task) : events.find((e) => e.id === a.id && e.date === a.date);
+  if (event) return void reveal(event);
+  jump(a.date);
+};
+/** 트레이, 전역 단축키, 알림에서 온 부탁. 쓰던 창이 열려 있으면 닫지 않는다. */
+function answer(a: Ask) {
+  if (a.kind === 'quick') { if (!document.querySelector('dialog[open]')) find(); }
+  else if (a.kind === 'open') { if (!document.querySelector('dialog[open]')) openAlert(a.alert); }
+  else if (a.kind === 'notice') say(a.text, {}, 15000);
+  else say(`${a.alert.title}, ${a.alert.text}`, { action: { name: '열기', run: () => openAlert(a.alert) }, also: { name: '5분 뒤 다시', run: () => void snooze(a.alert) } }, 60000);
+}
+
 function keys(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     const { pop } = useApp.getState();
     if (!cancelDrag()) closePop();
     if (pop?.kind === 'show') document.querySelector<HTMLElement>(`[data-k="${CSS.escape(keyOf(pop.event))}"]`)?.focus({ preventScroll: true });
     document.querySelector('#app')?.classList.remove('os');
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') {
+    e.preventDefault();
+    if (!document.querySelector('dialog[open]')) find();
     return;
   }
   if (document.querySelector('dialog[open]') || (e.target as Element).closest('input,textarea,select')) return;
@@ -133,7 +157,7 @@ function keys(e: KeyboardEvent) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // 한글 입력 상태에서도 되도록 글자가 아니라 자판 위치로 본다
   const run: Record<string, () => void> = {
-    KeyN: newEvent, KeyT: toToday, KeyM: () => setView('month'), KeyW: () => setView('week'), KeyD: () => setView('day'), KeyL: () => setView('list'), KeyR: openReport,
+    KeyN: newEvent, KeyT: toToday, KeyM: () => setView('month'), KeyW: () => setView('week'), KeyD: () => setView('day'), KeyL: () => setView('list'), KeyR: openReport, KeyK: toggleSide,
     ArrowLeft: () => go(-1), ArrowRight: () => go(1),
   };
   if (run[e.code]) {
@@ -164,17 +188,20 @@ function useTokens() {
 
 export function App() {
   const ready = useApp((s) => s.ready), broken = useApp((s) => s.broken), view = useApp((s) => s.view);
+  const tasks = useApp((s) => s.side);
+  // 오늘까지 해야 하는 남은 일
+  const late = useApp((s) => s.tasks.filter((t) => !t.done_at && t.due && t.due <= dayOf(s.now)).length);
   const [side, setSide] = useState(false);
   useTokens();
   useEffect(() => {
-    void start();
+    const asks = start().then(() => onAsk(answer));
     const off = listen();
     document.addEventListener('keydown', keys);
     // 본문이 아닌 곳에 파일을 떨어뜨리면 창이 그 파일로 바뀌는 것을 막는다
     const stop = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
     window.addEventListener('dragover', stop);
     window.addEventListener('drop', stop);
-    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); off(); document.removeEventListener('keydown', keys); };
+    return () => { void asks.then((f) => f()); window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); off(); document.removeEventListener('keydown', keys); };
   }, []);
   if (broken) {
     return (
@@ -188,7 +215,7 @@ export function App() {
   if (!ready) return null;
   return (
     <>
-      <div className={`app${side ? ' os' : ''}`} id="app" onClick={(e) => side && (e.target as Element).closest('#cal,[data-go]') && setSide(false)}>
+      <div className={`app${side ? ' os' : ''}${tasks ? ' wt' : ''}`} id="app" onClick={(e) => side && (e.target as Element).closest('#cal,[data-go]') && setSide(false)}>
         <header className="top">
           <button className="ib only" aria-label="캘린더 목록 열기" onClick={() => setSide(!side)}><Icon name="menu" /></button>
           <Title />
@@ -196,17 +223,21 @@ export function App() {
           <button className="btn o" onClick={toToday}>오늘</button>
           <button className="ib" aria-label="다음" onClick={() => go(1)}><Icon name="right" /></button>
           <span className="sp" />
+          <button className="srch" aria-label="검색과 빠른 입력 (Ctrl K)" onClick={find}><Icon name="find" size={18} /><span>검색, 빠른 입력</span><kbd>Ctrl K</kbd></button>
           <Seg label="보기" value={view} options={VIEWS} onPick={(v) => setView(v)} />
+          <button className="ib" aria-label="할 일" aria-pressed={tasks} onClick={toggleSide}><Icon name="tick" />{late > 0 && <em>{late}</em>}</button>
           <button className="ib" aria-label="설정" onClick={() => { closePop(); useApp.setState({ tab: 'env' }); }}><Icon name="set" /></button>
         </header>
         <Side />
         <Calendar />
-        <footer className="foot">N 새 일정 · T 오늘 · M 월 · W 주 · D 일 · L 목록 · R 주간보고 · ← → 이동 · Ctrl Z 되돌리기</footer>
+        {tasks && <Tasks />}
+        <footer className="foot">N 새 일정 · T 오늘 · M 월 · W 주 · D 일 · L 목록 · K 할 일 · R 주간보고 · Ctrl K 검색 · ← → 이동 · Ctrl Z 되돌리기</footer>
       </div>
       <Popover />
       <Editor />
       <Note />
       <Report />
+      <Palette />
       <Settings />
       <AskScope />
       <SnackBar />

@@ -12,7 +12,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const args = process.argv.slice(2);
 const at = args.indexOf('--shots');
 const shots = at >= 0 ? args.splice(at, 2)[1] : null;
-const only = args[0];
+const only = args; // 여러 이름을 줄 수 있다
 
 const server = spawn('npx', ['vite'], { stdio: 'ignore', detached: true });
 const dir = mkdtempSync(join(tmpdir(), 'team-calendar-e2e-'));
@@ -722,7 +722,116 @@ test('날짜와 시각 칸: 직접 입력, 고르기, 자판', async ({ page, op
   await same(['01-08T14:30~01-08T16:00 점검', '01-09T14:30~01-09T16:00 점검']);
 });
 
-const list = tests.filter((t) => !only || t.name.includes(only));
+test('할 일: 추가, 끌어서 배정, 끝내기, 고치기, 삭제', async ({ page, open, call, spot, drag, center, shot, until, same }) => {
+  const tasks = async () => (await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).tasks;
+  const is = (want) => until(async () => assert.deepEqual((await tasks()).map((t) => [t.title, t.due, t.start, !!t.done_at]).sort(), want.sort()));
+  await open();
+  await page.click('[aria-label="할 일"]');
+  for (const t of ['금요일까지 보고서 제출', '책상 정리', '어제까지 회신', '내일 오후 2시 자료 조사']) {
+    await page.fill('[aria-label="할 일 추가"]', t);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((n) => document.querySelectorAll('#tasks .tk').length === n, ['금요일까지 보고서 제출', '책상 정리', '어제까지 회신', '내일 오후 2시 자료 조사'].indexOf(t) + 1);
+  }
+  await is([['보고서 제출', '2027-01-08', null, false], ['책상 정리', null, null, false], ['회신', '2027-01-05', null, false], ['자료 조사', null, '2027-01-07T14:00', false]]);
+  assert.equal(await page.innerText('.ib em'), '1');
+  await shot('tasks');
+  // 목록에서 시간표로 끌면 그 시간에 배정된다
+  await drag(await center('.tk:has-text("책상 정리") button'), await spot('2027-01-06', 11.05));
+  await is([['보고서 제출', '2027-01-08', null, false], ['책상 정리', null, '2027-01-06T11:00', false], ['회신', '2027-01-05', null, false], ['자료 조사', null, '2027-01-07T14:00', false]]);
+  // 달력 안에서도 종일 칸과 시간표를 오간다
+  await drag(await center('#cal .ev:has-text("보고서 제출")'), await spot('2027-01-08', 15.05));
+  await until(async () => assert.equal((await tasks()).find((t) => t.title === '보고서 제출').start, '2027-01-08T15:00'));
+  await shot('tasks-cal');
+  // 달력의 동그라미로 끝낸다
+  await page.click('#cal .ev:has-text("책상 정리") .tick');
+  await until(async () => assert.ok((await tasks()).find((t) => t.title === '책상 정리').done_at));
+  await until(async () => assert.equal(await page.locator('#cal .ev.dn').count(), 1));
+  assert.equal(await page.locator('.pop[open], .pop:popover-open').count(), 0);
+  // 눌러서 고친다
+  await page.click('.tk:has-text("자료 조사") button');
+  await page.fill('.pop [aria-label="할 일"]', '자료 정리');
+  await page.click('.pop [aria-label="기한"]');
+  await page.click('.pk [aria-label="1월 8일 (금)"]');
+  await shot('task-form');
+  await page.click('.pop >> text=저장');
+  await until(async () => assert.equal((await tasks()).find((t) => t.title === '자료 정리').due, '2027-01-08'));
+  // 기록도 남길 수 있다
+  await page.waitForTimeout(400);
+  await page.click('.tk:has-text("회신") button');
+  await page.click('.pop >> text=기록');
+  await page.waitForTimeout(450);
+  await page.keyboard.type('메일로 보냄');
+  await until(async () => assert.match((await tasks()).find((t) => t.title === '회신').body, /메일로 보냄/));
+  await page.click('.note >> text=닫기');
+  await page.waitForTimeout(400);
+  await page.click('.tk:has-text("회신") button');
+  await page.click('.pop >> text=삭제');
+  await until(async () => assert.equal((await tasks()).length, 3));
+  const bin = (await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).trash;
+  assert.match(bin[0].id, /^task:/);
+  await page.keyboard.press('Control+z');
+  await until(async () => assert.equal((await tasks()).length, 4));
+  await same([]);
+}, { width: 1480, height: 900 });
+
+test('빠른 입력과 검색', async ({ page, open, add, call, same, shot, until }) => {
+  await add('예산 회의', '20T10:00', '20T11:00', { location: '3층', body: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '마케팅 비용을 줄이기로 결정' }] }] }) });
+  await open();
+  await page.keyboard.press('Control+k');
+  await shot('find-empty');
+  await page.keyboard.type('내일 오후 3시 팀 회의 #회의');
+  assert.match(await page.innerText('.find [aria-selected=true]'), /일정 만들기: 팀 회의\s+내일.*15:00~16:00/);
+  await shot('find-make');
+  await page.keyboard.press('Enter');
+  await same(['01-07T15:00~01-07T16:00 팀 회의', '01-20T10:00~01-20T11:00 예산 회의']);
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('금요일까지 견적서');
+  assert.match(await page.innerText('.find [aria-selected=true]'), /할 일 추가: 견적서/);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.tk:has-text("견적서")');
+  // 본문에 적은 말로 찾아 그날로 간다
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('마케팅 비용');
+  await page.waitForSelector('.find [aria-selected=true]:has-text("예산 회의")');
+  await shot('find');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.pop:has-text("예산 회의")');
+  await page.waitForSelector('[data-col="2027-01-20"]');
+  await page.keyboard.press('Escape');
+  await page.click('.srch');
+  await page.keyboard.type('없는 것만 찾기');
+  assert.equal(await page.locator('.find [role=option]').count(), 2);
+  await page.keyboard.press('Enter');
+  await until(async () => assert.equal(await page.inputValue('.sheet .big'), '없는 것만 찾기'));
+});
+
+test('알림: 일정과 설정에서 바꾼다', async ({ page, open, add, call, shot, until }) => {
+  await add('점검', '06T14:00', '06T15:00');
+  await open();
+  await page.click('#cal .ev:has-text("점검")');
+  await page.click('.pop >> text=편집');
+  await page.waitForTimeout(400);
+  assert.match(await page.innerText('.sheet [aria-label^="알림"]'), /10분 전/);
+  await choose(page, '.sheet [aria-label^="알림"]', '1시간 전');
+  await page.click('.sheet >> text=공유하지 않음');
+  await shot('remind');
+  await page.click('.sheet .btn.k');
+  await until(async () => {
+    const e = (await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).events[0];
+    assert.deepEqual([e.remind, e.private], [60, true]);
+  });
+  await page.click('[aria-label="설정"]');
+  await page.click('.nav >> text="알림"');
+  await choose(page, '[aria-label^="종일 일정 알림"]', '전날 오후 6시');
+  await choose(page, '[aria-label^="빠른 입력 단축키"]', '쓰지 않음');
+  await shot('set-alert');
+  await until(async () => {
+    const s = (await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).settings;
+    assert.deepEqual([s.remind_day, s.hotkey, s.tray], [360, '', true]);
+  });
+});
+
+const list = tests.filter((t) => !only.length || only.some((o) => t.name.includes(o)));
 await Promise.all([0, 1, 2, 3].map(async () => { while (list.length) await one(list.shift()); }));
 await browser.close();
 process.kill(-server.pid);
