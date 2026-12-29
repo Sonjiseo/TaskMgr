@@ -1,8 +1,9 @@
 import type { Editor } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { imageUrl, openLink, saveImage } from '../lib/api';
+import { clock, minutesOf, nowWall } from '../lib/dates';
 import { extensions, fromMarkdown, hashOf, looksLikeMarkdown, parseBody } from '../lib/rich';
 import { say } from '../state';
 import { Icon } from './parts';
@@ -24,7 +25,16 @@ function onLink(e: MouseEvent, editable: boolean) {
   return false;
 }
 
-export function useRich(body: string, onChange: (body: string) => void) {
+/** 새 줄에 지금 시각을 적는다. 하루 동안 이어서 기록할 때 쓴다. */
+function stamp(editor: Editor) {
+  editor.commands.focus();
+  const { $from } = editor.state.selection;
+  if ($from.parent.textContent) editor.chain().setTextSelection($from.end()).enter().run();
+  editor.commands.insertContent([{ type: 'text', text: clock(minutesOf(nowWall())).padStart(5, '0'), marks: [{ type: 'bold' }] }, { type: 'text', text: ' ' }]);
+  editor.commands.unsetBold();
+}
+
+export function useRich(body: string, onChange: (body: string) => void, placeholder?: string) {
   // 이미지를 저장하는 동안 일정을 저장하면 그 이미지가 빠지므로 끝날 때까지 기다린다
   const jobs = useRef<Promise<unknown>>(Promise.resolve());
   const change = useRef(onChange);
@@ -70,13 +80,18 @@ export function useRich(body: string, onChange: (body: string) => void) {
   });
 
   const editor = useEditor({
-    extensions: extensions(imageUrl, true),
+    extensions: extensions(imageUrl, true, placeholder),
     content: parseBody(body),
     editorProps: {
       attributes: { class: 'ed rt', role: 'textbox', 'aria-multiline': 'true', 'aria-label': '본문' },
       handleDOMEvents: { click: (_, e) => onLink(e, true), auxclick: (_, e) => onLink(e, true) },
       // 본문에서도 Esc로 창을 닫을 수 있게 한다. 한글을 조합하는 중이면 조합만 끝낸다
       handleKeyDown: (view, e) => {
+        if (e.altKey && e.code === 'KeyT') {
+          e.preventDefault();
+          stamp(editor);
+          return true;
+        }
         if (e.key === 'Escape' && !e.isComposing) view.dom.closest('dialog')?.dispatchEvent(new Event('cancel', { cancelable: true }));
         return false;
       },
@@ -146,6 +161,7 @@ export function RichEditor({ rich: { editor, insertFiles } }: { rich: ReturnType
           <button key={name} type="button" aria-label={label} title={label} aria-pressed={active[i]} style={name === 'I' ? { fontStyle: 'italic' } : undefined} onClick={() => run(editor)}>{name}</button>
         ))}
         <button type="button" aria-label="이미지 넣기" title="이미지 넣기" onClick={() => file.current!.click()}><Icon name="img" size={18} /></button>
+        <button type="button" aria-label="지금 시각 넣기 (Alt T)" title="지금 시각 넣기 (Alt T)" onClick={() => stamp(editor)}><Icon name="clock" size={18} /></button>
         {active[9] && <span className="tbl">{TABLE.map(([name, run]) => <button key={name} type="button" onClick={() => run(editor)}>{name}</button>)}</span>}
       </div>
       <input ref={file} type="file" accept={TYPES.join()} multiple hidden aria-label="이미지 파일" onChange={(e) => { e.stopPropagation(); insertFiles(editor, pictures(e.target.files ?? undefined)); e.target.value = ''; }} />
@@ -162,5 +178,11 @@ export function RichView({ body }: { body: string }) {
     content: parseBody(body),
     editorProps: { attributes: { class: 'rt' }, handleDOMEvents: { click: (_, e) => onLink(e, false), auxclick: (_, e) => onLink(e, false) } },
   });
+  const shown = useRef(body);
+  useEffect(() => {
+    if (shown.current === body) return;
+    shown.current = body;
+    editor.commands.setContent(parseBody(body));
+  }, [body]);
   return <EditorContent editor={editor} className="bd" />;
 }

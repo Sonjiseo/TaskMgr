@@ -8,6 +8,7 @@ import { repeatName } from '../lib/repeat';
 import { BASE_CATEGORY, type Backups, type Category, type Settings as S, type TrashItem } from '../lib/types';
 import { animate, moving } from '../motion';
 import { categoryOf, change, HOUR, purge, refresh, saveSettings, say, setCategory, useApp, usePalette, type Tab } from '../state';
+import { Select } from './fields';
 import { Colors, Icon, Modal, Seg, Sure, useLast, useThumb } from './parts';
 import { whenText } from './Popover';
 import { Templates } from './Templates';
@@ -78,9 +79,7 @@ function Grid() {
   };
   const hours = (px: number) => `한 화면에 약 ${Math.min(24, Math.round(((document.querySelector('#cal')?.clientHeight ?? 700) - 84) / px))}시간`;
   const hourPick = (label: string, value: number, from: number, to: number, save: (v: number) => void) => (
-    <select className="in" aria-label={label} style={{ width: 92 }} value={value} onChange={(e) => save(+e.target.value)}>
-      {Array.from({ length: to - from + 1 }, (_, i) => <option key={i} value={from + i}>{from + i}시</option>)}
-    </select>
+    <Select label={label} value={value} onPick={save} options={Array.from({ length: to - from + 1 }, (_, i) => ({ value: from + i, name: `${from + i}시` }))} />
   );
   return (
     <div className="two">

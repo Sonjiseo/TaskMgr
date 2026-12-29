@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { contrast, legible, on, PALETTE, tone } from './color';
-import { addDays, addMonths, diffDays, isDay, minutesBetween, wall, weekStart } from './dates';
+import { addDays, addMonths, diffDays, isDay, minutesBetween, wall, weekStart, parseDay, parseTime, weekName } from './dates';
+import { entryOf, linesOf, reportDoc } from './report';
 import { dayBlocks, fit, lastDay, spans } from './layout';
 import { THEMES } from './themes';
 import type { Occurrence } from './types';
@@ -97,5 +98,38 @@ describe('테마', () => {
     expect.soft(contrast(p.line2, p.bg), '격자선').toBeGreaterThanOrEqual(1.12);
     expect.soft(contrast(legible(p.acc, p.bg, p.ink), p.bg), '강조 글자').toBeGreaterThanOrEqual(4.5);
     expect.soft(contrast(on(p.acc), p.acc), '강조 위 글자').toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('직접 입력한 날짜와 시각', () => {
+  it('여러 표기를 읽는다', () => {
+    const day = (t: string) => parseDay(t, '2027-01-06');
+    expect(['1/8', '1월 8일', '0108', '2027-01-08', '2027. 1. 8', '1월 8일 (금)', '20270108', '1.8'].map(day)).toEqual(Array(8).fill('2027-01-08'));
+    // 연말연시에는 가까운 해로 본다
+    expect(day('12/30')).toBe('2026-12-30');
+    expect(['2/30', '13/1', '내일', '', '1'].map(day)).toEqual([null, null, null, null, null]);
+    expect(['9', '930', '13:30', '오후 3시 반', '3pm', '오전 12시', '9시 5분', '오후 2시 반'].map(parseTime)).toEqual(['09:00', '09:30', '13:30', '15:30', '15:00', '00:00', '09:05', '14:30']);
+    expect(['24:00', '오후 13시', '12:60', 'x', ''].map(parseTime)).toEqual([null, null, null, null, null]);
+  });
+  it('주차는 목요일이 있는 달로 센다', () => {
+    expect(['2026-12-28', '2027-01-04', '2027-01-25', '2027-02-01'].map(weekName)).toEqual(['12월 5주차', '1월 1주차', '1월 4주차', '2월 1주차']);
+  });
+});
+
+describe('보고서', () => {
+  const cat = { id: 'meet', name: '회의', color: '#7a4fd0', visible: true };
+  const e = (title: string, start: string, end: string, more = {}) => entryOf({ ...o(start, end), title, ...more }, cat);
+  const flat = (n: any): string => n.text ?? (n.content ?? []).map(flat).join(n.type === 'paragraph' ? '' : '|');
+  const opts = { title: '보고', order: 'asc', detail: 'gist', group: 'day', place: true, total: true } as const;
+  it('시간 순서와 합계', () => {
+    const list = [e('나', '2027-01-05T13:00', '2027-01-05T14:30'), e('가', '2027-01-04T10:00', '2027-01-04T11:00'), e('교육', '2027-01-07T00:00', '2027-01-09T00:00', { all_day: true })];
+    expect(flat(reportDoc(list, opts))).toBe('보고|3건 2시간 30분|1월 4일 (월)|가 10:00~11:00|1월 5일 (화)|나 13:00~14:30|1월 7일 (목)|교육 1/7~1/8');
+    expect(flat(reportDoc(list, { ...opts, order: 'desc', total: false }))).toBe('보고|1월 7일 (목)|교육 1/7~1/8|1월 5일 (화)|나 13:00~14:30|1월 4일 (월)|가 10:00~11:00');
+  });
+  it('요점은 앞의 세 줄과 체크 표시만 옮긴다', () => {
+    const task = (checked: boolean, text: string) => ({ type: 'taskItem', attrs: { checked }, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+    const body = JSON.stringify({ type: 'doc', content: [{ type: 'image', attrs: {} }, { type: 'taskList', content: [task(true, '끝'), task(false, '남음')] }, { type: 'paragraph' }, { type: 'paragraph', content: [{ type: 'text', text: '셋' }] }, { type: 'paragraph', content: [{ type: 'text', text: '넷' }] }] });
+    expect(linesOf(body)).toEqual(['✓ 끝', '□ 남음', '셋', '넷']);
+    expect(flat(reportDoc([e('가', '2027-01-04T10:00', '2027-01-04T11:00', { body })], opts))).toMatch(/✓ 끝\|□ 남음\|셋\|외 1줄$/);
   });
 });

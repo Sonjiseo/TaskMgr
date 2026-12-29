@@ -526,3 +526,26 @@ fn first_version_data_is_upgraded() {
     s.restore_backup(&name).unwrap();
     assert_eq!(s.templates().unwrap().len(), 3);
 }
+
+#[test]
+fn 본문만_저장하면_이어진_저장은_한_번에_되돌린다() {
+    let dir = Dir::new("body");
+    let mut s = dir.open();
+    let id = s.create_event(ev("회의", "2027-01-05T10:00", "2027-01-05T11:00")).unwrap();
+    let body = |s: &Store| s.occurrences(d("2027-01-01"), d("2027-02-01")).unwrap().iter().map(|o| o.input.body.clone()).collect::<Vec<_>>();
+    for text in ["가", "가나", "가나다"] {
+        assert_eq!(s.set_body(&id, d("2027-01-05"), text).unwrap(), id);
+    }
+    assert_eq!(body(&s), ["가나다"]);
+    s.undo().unwrap();
+    assert_eq!(body(&s), [""]);
+    // 반복 일정은 그날만 떼어내 적고, 돌려받은 ID로 이어 쓴다
+    let id = s.create_event(every("FREQ=DAILY", "2027-02-01T10:00", "2027-02-01T11:00")).unwrap();
+    let day = d("2027-02-02");
+    let one = s.set_body(&id, day, "기록").unwrap();
+    assert_ne!(one, id);
+    assert_eq!(s.set_body(&one, day, "기록 더").unwrap(), one);
+    let list = s.occurrences(d("2027-02-01"), d("2027-02-04")).unwrap();
+    assert_eq!(list.iter().map(|o| o.input.body.as_str()).collect::<Vec<_>>(), ["", "기록 더", ""]);
+    assert!(s.set_body("없음", day, "x").is_err());
+}

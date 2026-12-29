@@ -201,6 +201,26 @@ impl Store {
         })
     }
 
+    /// 본문만 바꾼다. 쓰는 동안 계속 부르므로 이어지는 저장은 한 번에 되돌린다.
+    /// 그날의 기록이라서 반복 일정이면 그 회차를 떼어내 적고, 앞으로 쓸 ID를 돌려준다.
+    pub fn set_body(&mut self, id: &str, date: NaiveDate, body: &str) -> Result<String> {
+        let old = db::find(&self.db, id)?.ok_or_else(missing)?;
+        if old.input.rrule.is_some() {
+            let input = EventInput { body: body.into(), rrule: None, repeat_until: None, ..repeat::at(&old, date) };
+            let new = Event { id: new_id(), tzid: old.tzid, series_id: Some(old.id), original_date: Some(date), input };
+            self.change(Some(format!("body:{}", new.id)), |tx| {
+                db::add_exdate(tx, id, date)?;
+                db::put(tx, &new)
+            })?;
+            return Ok(new.id);
+        }
+        self.change(Some(format!("body:{id}")), |tx| {
+            tx.execute("UPDATE events SET body = ?2 WHERE id = ?1", [id, body])?;
+            Ok(())
+        })?;
+        Ok(id.into())
+    }
+
     /// 일정을 휴지통으로 옮기고 휴지통 항목의 ID를 돌려준다.
     pub fn delete_event(&mut self, id: &str, date: NaiveDate, scope: Scope) -> Result<String> {
         let trash_id = new_id();

@@ -37,6 +37,9 @@ interface State extends Data {
   pop: Pop | null;
   editing: Editing | null;
   asking: Asking | null;
+  /** 기록을 쓰고 있는 일정 */
+  noting: { key: number; event: Occurrence } | null;
+  reporting: boolean;
   tab: Tab | null;
   /** 설정에서 고른 카테고리 */
   picked: string;
@@ -54,7 +57,7 @@ export const useApp = create<State>(() => ({
   ready: false, broken: null, dark: media.matches, view: innerWidth < 640 ? 'day' : 'week', cur: today(), now: nowWall(),
   settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18 },
   categories: [], counts: {}, events: [], trash: [], templates: [],
-  pop: null, editing: null, asking: null, tab: null, picked: 'base', pickedTemplate: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
+  pop: null, editing: null, asking: null, noting: null, reporting: false, tab: null, picked: 'base', pickedTemplate: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
 }));
 const get = useApp.getState;
 const set = useApp.setState;
@@ -76,6 +79,8 @@ export function visibleDays(view: View, cur: Day, s: Settings): Day[] {
 }
 export const categoryOf = (list: Category[], id: string): Category =>
   list.find((c) => c.id === id) ?? list[0] ?? { id, name: '', color: '#5b6470', visible: true };
+export const colorOf = (o: Occurrence) => categoryOf(get().categories, o.category_id).color;
+export const catChoices = (list: Category[]) => list.map((c) => ({ value: c.id, name: c.name, color: c.color }));
 
 // ---------- 불러오기 ----------
 
@@ -248,6 +253,13 @@ export const purge = async (ids: string[]) => {
 };
 
 export const edit = (e: Occurrence) => set({ pop: null, ghost: null, editing: { key: nextKey(), id: e.id, date: e.date, input: inputOf(e) } });
+export const note = (event: Occurrence) => set({ pop: null, ghost: null, noting: { key: nextKey(), event } });
+/** 쓰는 동안 저장한다. 달력은 창을 닫을 때 다시 읽는다. */
+export function saveBody(id: string, date: Day, body: string): Promise<string> {
+  const run = queue.then(() => call<string>({ cmd: 'set_body', id, date, body }));
+  queue = run.catch(() => {});
+  return run;
+}
 export const compose = (input: EventInput) => set({ pop: null, ghost: null, editing: { key: nextKey(), id: null, date: dayOf(input.start), input } });
 
 const center = (): Rect => ({ left: innerWidth / 2 - 170, right: innerWidth / 2 - 180, top: innerHeight * 0.2, bottom: innerHeight * 0.2 });

@@ -1,18 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { legible, on, toneVars } from '../lib/color';
-import { addMonths, dayLabel, dayOf, daysFrom, monthStart, parts, WEEKDAYS, weekday, weekStart } from '../lib/dates';
+import { dayOf, parts, WEEKDAYS, weekday } from '../lib/dates';
 import { keyOf } from '../lib/layout';
 import { repeatName } from '../lib/repeat';
 import { accentOf, paletteOf, themeOf } from '../lib/themes';
 import type { Scope } from '../lib/types';
-import { animate, moving } from '../motion';
+import { moving } from '../motion';
 import { closePop, go, HOUR, hush, jump, newEvent, setCategory, setView, start, undo, useApp, visibleDays, type View, usePalette } from '../state';
 import { Calendar } from './Calendar';
 import { cancelDrag, listen } from './drag';
 import { Editor } from './Editor';
+import { MonthGrid } from './fields';
 import { Icon, Modal, Seg, useLast } from './parts';
+import { Note } from './Note';
 import { Popover } from './Popover';
+import { Report } from './Report';
 import { addCategory, Settings } from './Settings';
 
 const VIEWS: [View, string][] = [['month', '월'], ['week', '주'], ['day', '일'], ['list', '목록']];
@@ -32,35 +35,12 @@ function toToday() {
 }
 
 function Mini() {
-  const { cur, view, settings, now } = useApp();
-  const [month, setMonth] = useState(monthStart(cur));
-  const grid = useRef<HTMLDivElement>(null);
-  useEffect(() => setMonth(monthStart(cur)), [cur]);
-  const p = parts(month), from = weekStart(month, settings.first_day);
+  const cur = useApp((s) => s.cur), view = useApp((s) => s.view), settings = useApp((s) => s.settings);
   const shown = new Set(view === 'month' ? [] : visibleDays(view, cur, settings));
-  const turn = (n: number) => {
-    setMonth(addMonths(month, n));
-    animate(grid.current, [{ opacity: 0, transform: `translateX(${n * 18}px)` }, { opacity: 1, transform: 'none' }]);
-  };
-  return (
-    <>
-      <div className="mh">
-        <span>{p.y}년 {p.m}월</span>
-        <span style={{ display: 'flex' }}>
-          <button className="ib" aria-label="이전 달" onClick={() => turn(-1)}><Icon name="left" size={17} /></button>
-          <button className="ib" aria-label="다음 달" onClick={() => turn(1)}><Icon name="right" size={17} /></button>
-        </span>
-      </div>
-      <div className="mini" ref={grid}>
-        {Array.from({ length: 7 }, (_, i) => <i key={i}>{WEEKDAYS[(settings.first_day + i) % 7]}</i>)}
-        {daysFrom(from, 42).map((d) => (
-          <button key={d} aria-label={dayLabel(d)} onClick={() => jump(d)}
-            className={`${d.slice(0, 7) !== month.slice(0, 7) ? 'out ' : ''}${shown.has(d) ? 'in-range ' : ''}${d === dayOf(now) ? 'today' : ''}`}>{parts(d).d}</button>
-        ))}
-      </div>
-    </>
-  );
+  return <MonthGrid at={cur} onPick={jump} mark={(d) => (shown.has(d) ? 'in-range' : '')} />;
 }
+
+const openReport = () => { closePop(); useApp.setState({ reporting: true }); };
 
 function Side() {
   const cats = useApp((s) => s.categories), trash = useApp((s) => s.trash.length);
@@ -75,7 +55,8 @@ function Side() {
           <button className="ib" aria-label={`${c.name} 이름과 색 바꾸기`} onClick={() => useApp.setState({ tab: 'cat', picked: c.id })}><Icon name="dots" size={18} /></button>
         </div>
       ))}
-      <button className="row" style={{ width: '100%', minHeight: 40, marginTop: 18, gap: 10, fontWeight: 600, color: 'var(--mute)' }} onClick={() => useApp.setState({ tab: 'bin' })}>
+      <button className="row lnk" style={{ marginTop: 18 }} onClick={openReport}><Icon name="sum" size={18} />주간보고</button>
+      <button className="row lnk" onClick={() => useApp.setState({ tab: 'bin' })}>
         <Icon name="bin" size={18} />삭제된 일정{trash > 0 && ` ${trash}개`}
       </button>
     </aside>
@@ -110,7 +91,7 @@ function AskScope() {
 function SnackBar() {
   const snack = useApp((s) => s.snack);
   const last = useLast(snack);
-  useApp((s) => [s.tab, s.editing, s.asking].map(Boolean).join());
+  useApp((s) => [s.tab, s.editing, s.asking, s.noting, s.reporting].map(Boolean).join());
   const [host, setHost] = useState<Element>(document.body);
   useLayoutEffect(() => {
     const top = [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body;
@@ -152,7 +133,7 @@ function keys(e: KeyboardEvent) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // 한글 입력 상태에서도 되도록 글자가 아니라 자판 위치로 본다
   const run: Record<string, () => void> = {
-    KeyN: newEvent, KeyT: toToday, KeyM: () => setView('month'), KeyW: () => setView('week'), KeyD: () => setView('day'), KeyL: () => setView('list'),
+    KeyN: newEvent, KeyT: toToday, KeyM: () => setView('month'), KeyW: () => setView('week'), KeyD: () => setView('day'), KeyL: () => setView('list'), KeyR: openReport,
     ArrowLeft: () => go(-1), ArrowRight: () => go(1),
   };
   if (run[e.code]) {
@@ -220,10 +201,12 @@ export function App() {
         </header>
         <Side />
         <Calendar />
-        <footer className="foot">N 새 일정 · T 오늘 · M 월 · W 주 · D 일 · L 목록 · ← → 이동 · Ctrl Z 되돌리기</footer>
+        <footer className="foot">N 새 일정 · T 오늘 · M 월 · W 주 · D 일 · L 목록 · R 주간보고 · ← → 이동 · Ctrl Z 되돌리기</footer>
       </div>
       <Popover />
       <Editor />
+      <Note />
+      <Report />
       <Settings />
       <AskScope />
       <SnackBar />

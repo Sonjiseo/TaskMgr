@@ -7,6 +7,7 @@ const PATHS = {
   set: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2',
   pin: 'M12 21s6-6 6-11a6 6 0 0 0-12 0c0 5 6 11 6 11zM12 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', repeat: 'M5 11a6 6 0 0 1 6-5h7l-3-3M19 13a6 6 0 0 1-6 5H6l3 3',
   img: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9h.01',
+  note: 'M6 4h12v16H6zM9 9h6M9 13h6', sum: 'M5 20V10M12 20V4M19 20v-7', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z',
   dots: 'M6 12h.01M12 12h.01M18 12h.01', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5', up: 'M6 14l6-6 6 6', down: 'M6 10l6 6 6-6',
 };
 export const Icon = ({ name, size = 20 }: { name: keyof typeof PATHS; size?: number }) => (

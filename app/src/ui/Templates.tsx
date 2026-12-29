@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { today } from '../lib/dates';
 import { fillTitle } from '../lib/rich';
 import type { Template } from '../lib/types';
-import { blank, categoryOf, change, compose, setTemplate, slot, useApp } from '../state';
+import { blank, catChoices, categoryOf, change, compose, setTemplate, slot, useApp } from '../state';
+import { Select } from './fields';
 import { Icon } from './parts';
 import { RichEditor, useRich } from './Rich';
 
@@ -56,12 +57,10 @@ function Form({ t }: { t: Template }) {
       </div>
       <div className="g2">
         <div><label className="lab" htmlFor="tpl-cat">카테고리</label>
-          <select id="tpl-cat" className="in" value={categoryOf(cats, v.category_id).id} onChange={(e) => set({ category_id: e.target.value })}>{cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+          <Select id="tpl-cat" label="카테고리" value={categoryOf(cats, v.category_id).id} options={catChoices(cats)} onPick={(category_id) => set({ category_id })} /></div>
         <div><label className="lab" htmlFor="tpl-min">길이</label>
-          <select id="tpl-min" className="in" value={v.minutes} onChange={(e) => set({ minutes: +e.target.value })}>
-            {DURATIONS.map(([m, name]) => <option key={m} value={m}>{name}</option>)}
-            {!DURATIONS.some(([m]) => m === v.minutes) && <option value={v.minutes}>{v.minutes}분</option>}
-          </select></div>
+          <Select id="tpl-min" label="길이" value={v.minutes} onPick={(minutes) => set({ minutes })}
+            options={[...DURATIONS, ...(DURATIONS.some(([m]) => m === v.minutes) ? [] : [[v.minutes, `${v.minutes}분`] as [number, string]])].map(([value, name]) => ({ value, name }))} /></div>
       </div>
       <div><span className="lab">본문</span><RichEditor rich={rich} /></div>
       <p className="sm">제목에 {'{날짜}'}를 넣으면 일정 날짜로 바뀝니다. 고친 내용은 바로 저장되고, 이미 만든 일정은 바뀌지 않습니다.</p>

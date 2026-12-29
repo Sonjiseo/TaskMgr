@@ -42,7 +42,7 @@ const Numbered = OrderedList.extend({
   },
 });
 
-export const extensions = (url: (hash: string) => string, editable: boolean) => [
+export const extensions = (url: (hash: string) => string, editable: boolean, placeholder = '내용을 입력하거나 캡처한 이미지를 Ctrl V로 붙여넣으세요') => [
   StarterKit.configure({ orderedList: false, heading: { levels: [1, 2, 3] }, link: { openOnClick: false, defaultProtocol: 'https' } }),
   Numbered,
   TaskList,
@@ -52,7 +52,7 @@ export const extensions = (url: (hash: string) => string, editable: boolean) => 
     url,
     resize: editable && { enabled: true, directions: ['bottom-right', 'bottom-left'], minWidth: 60, minHeight: 40, alwaysPreserveAspectRatio: true },
   }),
-  Placeholder.configure({ placeholder: '내용을 입력하거나 캡처한 이미지를 Ctrl V로 붙여넣으세요' }),
+  Placeholder.configure({ placeholder }),
   Markdown.configure({ markedOptions: { gfm: true, breaks: true } }),
 ];
 

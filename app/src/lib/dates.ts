@@ -43,3 +43,41 @@ export const dayLabel = (d: Day) => {
 };
 /** 2027-01-05처럼 존재하는 날짜인지 */
 export const isDay = (s: string) => /^\d{4}-\d\d-\d\d$/.test(s) && +s.slice(0, 4) >= 1900 && addDays(s, 0) === s;
+
+/** `1월 6일 (수)`. 올해가 아니면 연도를 붙인다. */
+export const dayText = (d: Day, now = today()) => (d.slice(0, 4) === now.slice(0, 4) ? '' : `${parts(d).y}년 `) + dayLabel(d);
+
+/** 날짜 칸에 직접 입력한 글자: `1/8`, `1월 8일`, `0108`, `2027-01-08`. 연도가 없으면 `base`에 가까운 해로 본다. */
+export function parseDay(text: string, base: Day): Day | null {
+  const t = text.replace(/\(.\)|\s/g, '');
+  const m = /^(?:(\d{4})[-./년]?)?(\d{1,2})(?:[-./월](\d{1,2})|(\d{2}))[.일]?$/.exec(t);
+  if (!m) return null;
+  const [, y, month, a, b] = m;
+  const make = (year: number) => `${year}-${pad(+month)}-${pad(+(a ?? b))}`;
+  if (y) return isDay(make(+y)) ? make(+y) : null;
+  const near = [-1, 0, 1].map((n) => make(parts(base).y + n)).filter(isDay);
+  return near.sort((p, q) => Math.abs(diffDays(base, p)) - Math.abs(diffDays(base, q)))[0] ?? null;
+}
+
+/** 시각 칸에 직접 입력한 글자: `9`, `930`, `13:30`, `오후 3시 반`, `3pm` */
+export function parseTime(text: string): string | null {
+  const t = text.replace(/\s/g, '').toLowerCase();
+  const m = /^(오전|오후|am|pm)?(\d{1,2})(?::?(\d{2})|시(?:(\d{1,2})분|(반))?)?(am|pm)?$/.exec(t);
+  if (!m) return null;
+  const half = m[1] ?? m[6];
+  let h = +m[2];
+  const min = m[5] ? 30 : +(m[3] ?? m[4] ?? 0);
+  if (half && (h < 1 || h > 12)) return null;
+  if (half) h = (h % 12) + (/오후|pm/.test(half) ? 12 : 0);
+  return h < 24 && min < 60 ? `${pad(h)}:${pad(min)}` : null;
+}
+
+/** `1월 2주차`. 목요일이 들어 있는 달의 몇 번째 주인지로 센다(국제 표준). `first`는 그 주의 첫날이다. */
+export function weekName(first: Day) {
+  const thursday = daysFrom(first, 7).find((d) => weekday(d) === 4)!;
+  const p = parts(thursday);
+  return `${p.m}월 ${Math.ceil(p.d / 7)}주차`;
+}
+/** `1/4~1/10` */
+export const shortRange = (a: Day, b: Day) => [a, b].map((d) => `${parts(d).m}/${parts(d).d}`).join('~');
+export const hoursText = (min: number) => [min >= 60 && `${Math.floor(min / 60)}시간`, (min % 60 || min < 60) && `${min % 60}분`].filter(Boolean).join(' ');

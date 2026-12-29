@@ -72,6 +72,7 @@ export type Command =
   | { cmd: 'load'; from: Day; to: Day }
   | { cmd: 'create_event'; event: EventInput }
   | { cmd: 'update_event'; id: string; date: Day; scope: Scope; event: EventInput }
+  | { cmd: 'set_body'; id: string; date: Day; body: string }
   | { cmd: 'delete_event'; id: string; date: Day; scope: Scope }
   | { cmd: 'restore_event'; id: string }
   | { cmd: 'purge'; ids: string[] }

@@ -4,8 +4,9 @@ import { REPEATS } from '../lib/repeat';
 import type { EventInput } from '../lib/types';
 import { fillTitle, parseBody, toMarkdown } from '../lib/rich';
 import { animate } from '../motion';
-import { change, createEvent, say, updateEvent, useApp, type Editing } from '../state';
+import { catChoices, change, createEvent, say, updateEvent, useApp, type Editing } from '../state';
 import { Icon, Modal, useLast } from './parts';
+import { DateField, Select, TimeField } from './fields';
 import { RichEditor, useRich } from './Rich';
 
 const close = () => useApp.setState({ editing: null });
@@ -76,7 +77,8 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
     e.preventDefault();
     if (!isDay(startDay) || !isDay(endDay) || (!allDay && (!startTime || !endTime))) return setError('날짜와 시간을 모두 입력하세요');
     const start = allDay ? wall(startDay) : `${startDay}T${startTime}`;
-    const end = allDay ? wall(addDays(endDay, 1)) : `${endDay}T${endTime}`;
+    // 같은 날 0시에 끝난다고 고르면 그날의 끝을 뜻한다
+    const end = allDay ? wall(addDays(endDay, 1)) : endTime === '00:00' && endDay === startDay ? wall(addDays(endDay, 1)) : `${endDay}T${endTime}`;
     if (end <= start) return setError('종료는 시작보다 늦어야 합니다');
     if (rule && until && (!isDay(until) || until < startDay)) return setError('반복 종료일은 시작일보다 빠를 수 없습니다');
     await rich.settled();
@@ -87,19 +89,15 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
     if (!editing.id) return void createEvent(input);
     updateEvent({ ...from, id: editing.id, date: editing.date }, input, '일정을 저장했습니다');
   };
-  const time = (label: string, value: string, set: (v: string) => void) => (
-    <input type="time" className="in" aria-label={label} value={value} onChange={(e) => set(e.target.value)} />
-  );
+  /** 직접 만든 입력칸은 form의 change 이벤트가 나지 않으므로 고쳤다고 따로 알린다. */
+  const touch = <T,>(f: (v: T) => void) => (v: T) => { onDirty(); setError(''); f(v); };
   const ruleKnown = REPEATS.some(([r]) => r === rule);
   return (
     <form onSubmit={submit} onChange={() => { onDirty(); setError(''); }}>
       <div className="dh2">
         <h2 style={{ fontSize: 17 }}>{editing.id ? '일정 편집' : '새 일정'}</h2>
         <span className="sp" />
-        <select className="in" aria-label="템플릿 불러오기" value="" onChange={(e) => apply(e.target.value)}>
-          <option value="">템플릿 불러오기</option>
-          {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
+        <Select label="템플릿 불러오기" holder="템플릿" value={null} options={templates.map((t) => ({ value: t.id, name: t.name }))} onPick={apply} />
         <button type="button" className="ib" aria-label="닫기" data-close><Icon name="x" /></button>
       </div>
       <div className="scr">
@@ -108,28 +106,24 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
         <div className="f">
           <label htmlFor="ed-start">일시</label>
           <div className="w">
-            <input id="ed-start" type="date" className="in" aria-label="시작 날짜" value={startDay} onChange={(e) => moveStart(e.target.value, startTime)} />
-            {!allDay && time('시작 시각', startTime, (v) => moveStart(startDay, v))}
+            <DateField id="ed-start" label="시작 날짜" value={startDay} onChange={touch((d) => moveStart(d, startTime))} />
+            {!allDay && <TimeField label="시작 시각" value={startTime} onChange={touch((v) => moveStart(startDay, v))} />}
             {(days || !allDay) && '~'}
-            {days && <input id="ed-end" type="date" className="in" aria-label="종료 날짜" value={endDay} onChange={(e) => { setLong(true); setEndDay(e.target.value); }} />}
-            {!allDay && time('종료 시각', endTime, setEndTime)}
+            {days && <DateField id="ed-end" label="종료 날짜" value={endDay} onChange={touch((d) => { setLong(true); setEndDay(d); })} />}
+            {!allDay && <TimeField label="종료 시각" value={endTime} from={days ? undefined : startTime} onChange={touch(setEndTime)} />}
             <label className="chk"><input type="checkbox" className="ck" checked={allDay} onChange={(e) => { setAllDay(e.target.checked); if (e.target.checked && endDay < startDay) setEndDay(startDay); }} />종일</label>
             <label className="chk"><input type="checkbox" className="ck" checked={days} onChange={(e) => { setLong(e.target.checked); if (!e.target.checked) setEndDay(startDay); }} />여러 날</label>
           </div>
           {error && <span className="err" role="alert">{error}</span>}
           <label htmlFor="ed-rule">반복</label>
           <div className="w">
-            <select id="ed-rule" className="in" value={rule} onChange={(e) => setRule(e.target.value)}>
-              {REPEATS.map(([r, name]) => <option key={r} value={r}>{name}</option>)}
-              {!ruleKnown && <option value={rule}>사용자 지정 반복</option>}
-            </select>
-            {rule && <label className="chk"><input type="date" className="in" aria-label="반복 종료일 (비우면 계속)" value={until} onChange={(e) => setUntil(e.target.value)} />{until ? '까지' : '종료일 없음'}</label>}
+            <Select id="ed-rule" label="반복" value={rule} onPick={touch(setRule)}
+              options={[...REPEATS.map(([value, name]) => ({ value, name })), ...(ruleKnown ? [] : [{ value: rule, name: '사용자 지정 반복' }])]} />
+            {rule && <><DateField label="반복 종료일 (비우면 계속)" empty="종료일 없음" value={until} onChange={touch(setUntil)} />{until && '까지'}</>}
           </div>
           <label htmlFor="ed-cat">카테고리</label>
           <div className="w one">
-            <select id="ed-cat" className="in" value={cat} onChange={(e) => setCat(e.target.value)}>
-              {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            <Select id="ed-cat" label="카테고리" value={cat} options={catChoices(categories)} onPick={touch(setCat)} />
             <span className="pl"><Icon name="pin" size={17} /><input id="ed-place" className="in" aria-label="장소" value={place} placeholder="장소 또는 링크" autoComplete="off" onChange={(e) => setPlace(e.target.value)} /></span>
           </div>
         </div>

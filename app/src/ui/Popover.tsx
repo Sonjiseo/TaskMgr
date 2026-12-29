@@ -5,7 +5,8 @@ import { repeatName } from '../lib/repeat';
 import type { Occurrence } from '../lib/types';
 import { openLink } from '../lib/api';
 import { fillTitle } from '../lib/rich';
-import { blank, categoryOf, closePop, compose, createEvent, deleteEvent, edit, nextKey, say, setView, useApp, type Pop, type Rect } from '../state';
+import { blank, categoryOf, closePop, compose, createEvent, deleteEvent, edit, nextKey, note, say, setView, useApp, type Pop, type Rect } from '../state';
+import { DateField, Select, TimeField } from './fields';
 import { Icon, useLast } from './parts';
 import { RichView } from './Rich';
 
@@ -32,9 +33,10 @@ function Show({ event: o }: { event: Occurrence }) {
         {o.rrule && <div><Icon name="repeat" size={17} /><span>{repeatName(o.rrule)}{o.repeat_until && `, ${dayLabel(o.repeat_until)}까지`}</span></div>}
         {o.location && <div><Icon name="pin" size={17} />{/^https?:\/\//i.test(o.location) ? <button className="lk" onClick={() => void openLink(o.location).catch((e) => say(String(e)))}>{o.location}</button> : <span>{o.location}</span>}</div>}
       </div>
-      {o.body && <RichView body={o.body} />}
+      {o.body ? <RichView body={o.body} /> : <button className="addn" onClick={() => note(o)}>이 일정에서 있었던 일을 기록하세요</button>}
       <div className="acts">
-        <button ref={main} className="btn k" onClick={() => edit(o)}>편집</button>
+        <button ref={main} className="btn k" onClick={() => note(o)}>기록</button>
+        <button className="btn o" onClick={() => edit(o)}>편집</button>
         <button className="btn o" onClick={() => { closePop(); const { id: _id, date: _date, ...input } = o; void createEvent({ ...input, rrule: null, repeat_until: null }); }}>복제</button>
         <span className="sp" />
         <button className="btn" onClick={() => { closePop(); deleteEvent(o); }}>삭제</button>
@@ -67,9 +69,6 @@ function More({ day, rect }: { day: string; rect: Rect }) {
     </>
   );
 }
-
-/** 누르면 바로 고르는 창이 열리는 날짜와 시각 입력칸 */
-const pick = (e: React.MouseEvent<HTMLInputElement>) => { try { e.currentTarget.showPicker(); } catch { /* 지원하지 않으면 직접 입력한다 */ } };
 
 function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
   const categories = useApp((s) => s.categories), templates = useApp((s) => s.templates);
@@ -107,7 +106,9 @@ function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
     }
     setWhen(w);
   };
+  const [used, setUsed] = useState('');
   const apply = (id: string) => {
+    setUsed(id);
     const t = templates.find((x) => x.id === id);
     const own = input.title === filled.current ? '' : input.title;
     filled.current = t ? fillTitle(t.title, dayOf(input.start)) : '';
@@ -135,10 +136,10 @@ function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
       <div className="qk">
         <Icon name="clock" size={17} />
         <div>
-          <input type="date" aria-label="날짜" value={when.day} onClick={pick} onChange={(e) => move({ day: e.target.value })} />
+          <DateField className="" label="날짜" value={when.day} onChange={(day) => move({ day })} />
           {allDay ? <span>종일</span> : <>
-            <input type="time" aria-label="시작 시각" value={when.from} onChange={(e) => move({ from: e.target.value })} />~
-            <input type="time" aria-label="종료 시각" value={when.to} onChange={(e) => move({ to: e.target.value })} />
+            <TimeField className="" label="시작 시각" value={when.from} onChange={(from) => move({ from })} />~
+            <TimeField className="" label="종료 시각" value={when.to} from={when.from} onChange={(to) => move({ to })} />
           </>}
         </div>
         <Icon name="pin" size={17} />
@@ -153,10 +154,7 @@ function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
         ))}
       </div>
       {templates.length > 0 && (
-        <select className="in" aria-label="템플릿" defaultValue="" onChange={(e) => apply(e.target.value)}>
-          <option value="">템플릿 사용 안 함</option>
-          {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
+        <Select label="템플릿" value={used} onPick={apply} options={[{ value: '', name: '템플릿 사용 안 함' }, ...templates.map((t) => ({ value: t.id, name: t.name }))]} />
       )}
       <div className="acts">
         <button className="btn k">저장</button>
