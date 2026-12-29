@@ -5,7 +5,7 @@ import { repeatName } from '../lib/repeat';
 import type { Occurrence } from '../lib/types';
 import { openLink } from '../lib/api';
 import { fillTitle } from '../lib/rich';
-import { blank, categoryOf, closePop, compose, createEvent, deleteEvent, edit, inputOf, nextKey, note, openTask, say, setView, useApp, type Pop, type Rect } from '../state';
+import { blank, categoryOf, closePop, compose, copyShared, createEvent, deleteEvent, edit, inputOf, nextKey, note, openTask, say, setView, useApp, type Pop, type Rect } from '../state';
 import { DateField, Select, TimeField } from './fields';
 import { Icon, useLast } from './parts';
 import { remindName } from './Remind';
@@ -34,16 +34,17 @@ function Show({ event: o }: { event: Occurrence }) {
         <div><Icon name="clock" size={17} /><span>{whenText(o)}</span></div>
         {o.rrule && <div><Icon name="repeat" size={17} /><span>{repeatName(o.rrule)}{o.repeat_until && `, ${dayLabel(o.repeat_until)}까지`}</span></div>}
         {(o.remind !== null || o.private) && <div><Icon name="bell" size={17} /><span>{[o.remind !== null && remindName(o.remind, o.all_day), o.private && '공유하지 않음'].filter(Boolean).join(', ')}</span></div>}
+        {o.owner && <div><Icon name="people" size={17} /><span>{o.owner_name}{o.category && `, ${o.category}`}</span></div>}
         {o.location && <div><Icon name="pin" size={17} />{/^https?:\/\//i.test(o.location) ? <button className="lk" onClick={() => void openLink(o.location).catch((e) => say(String(e)))}>{o.location}</button> : <span>{o.location}</span>}</div>}
       </div>
-      {o.body ? <RichView body={o.body} /> : <button className="addn" onClick={() => note(o)}>이 일정에서 있었던 일을 기록하세요</button>}
-      <div className="acts">
+      {o.body ? <RichView body={o.body} /> : !o.owner && <button className="addn" onClick={() => note(o)}>이 일정에서 있었던 일을 기록하세요</button>}
+      {o.owner ? <div className="acts"><button ref={main} className="btn o" onClick={() => { closePop(); void copyShared(o); }}>내 일정으로 복사</button></div> : <div className="acts">
         <button ref={main} className="btn k" onClick={() => note(o)}>기록</button>
         <button className="btn o" onClick={() => edit(o)}>편집</button>
         <button className="btn o" onClick={() => { closePop(); void createEvent({ ...inputOf(o), rrule: null, repeat_until: null }); }}>복제</button>
         <span className="sp" />
         <button className="btn" onClick={() => { closePop(); deleteEvent(o); }}>삭제</button>
-      </div>
+      </div>}
     </>
   );
 }

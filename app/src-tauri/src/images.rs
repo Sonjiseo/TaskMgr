@@ -20,7 +20,7 @@ const KEEP_UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const PREFIX: &str = "asset://";
 
 /// 확장자나 브라우저가 알려 준 형식 대신 실제 내용을 보고 판단한다. 스크립트를 담을 수 있는 SVG는 받지 않는다.
-fn mime(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn mime(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, ..] => Some("image/png"),
         [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
@@ -55,14 +55,17 @@ pub(crate) fn list(dir: &Path) -> Vec<(String, SystemTime)> {
         .collect()
 }
 
-/// 일정, 휴지통, 템플릿에서 쓰고 있는 이미지
-pub(crate) fn used(db: &Connection) -> Result<HashSet<String>> {
-    let bodies = db::bodies(db)?;
-    let hashes = bodies.iter().flat_map(|b| b.split(PREFIX).skip(1)).filter_map(|rest| rest.get(..64));
-    Ok(hashes.filter(|h| is_hash(h)).map(Into::into).collect())
+/// 본문에 들어 있는 이미지
+pub(crate) fn hashes(body: &str) -> impl Iterator<Item = String> + '_ {
+    body.split(PREFIX).skip(1).filter_map(|rest| rest.get(..64)).filter(|h| is_hash(h)).map(Into::into)
 }
 
-fn write(dir: &Path, hash: &str, bytes: &[u8]) -> io::Result<()> {
+/// 일정, 휴지통, 템플릿에서 쓰고 있는 이미지
+pub(crate) fn used(db: &Connection) -> Result<HashSet<String>> {
+    Ok(db::bodies(db)?.iter().flat_map(|b| hashes(b)).collect())
+}
+
+pub(crate) fn write(dir: &Path, hash: &str, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     // 쓰는 도중 꺼져도 깨진 파일이 남지 않게 한다
     let tmp = dir.join(format!("{hash}.tmp"));

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { call } from '../lib/api';
+import { call, share } from '../lib/api';
 import { clock, dayOf, dayText, diffDays, wall } from '../lib/dates';
 import { placed } from '../lib/layout';
 import { parseQuick, quickEvent, type Quick } from '../lib/quick';
@@ -31,7 +31,7 @@ function Body() {
     const q = text.trim();
     if (!q) return setFound(null);
     let on = true;
-    const t = setTimeout(() => call<Results>({ cmd: 'search', q }).then((r) => on && setFound({ q, r }), (e) => say(String(e))), 120);
+    const t = setTimeout(() => Promise.all([call<Results>({ cmd: 'search', q }), share<Results['events']>({ cmd: 'search', q }).catch(() => [])]).then(([r, theirs]) => ({ ...r, events: [...r.events, ...theirs] })).then((r) => on && setFound({ q, r }), (e) => say(String(e))), 120);
     return () => { on = false; clearTimeout(t); };
   }, [text]);
   const q = useMemo(() => parseQuick(text, now, categories), [text, now, categories]);
@@ -57,7 +57,7 @@ function Body() {
   ] : [];
   if (q.due) make.reverse();
   const hits: Item[] = found && text.trim() ? [
-    ...found.r.events.map((e): Item => ({ key: `${e.id}|${e.date}`, icon: null, color: cat(e.category_id).color, name: e.title, note: `${e.date.slice(0, 4) === today.slice(0, 4) ? '' : `${e.date.slice(0, 4)}년 `}${whenText(e)}`, more: e.snippet, run: () => { close(); reveal(e); } })),
+    ...found.r.events.map((e): Item => ({ key: `${e.id}|${e.date}`, icon: null, color: cat(e.category_id).color, name: e.title, note: `${e.owner_name ? `${e.owner_name}, ` : ''}${e.date.slice(0, 4) === today.slice(0, 4) ? '' : `${e.date.slice(0, 4)}년 `}${whenText(e)}`, more: e.snippet, run: () => { close(); reveal(e); } })),
     ...found.r.tasks.map((t): Item => ({ key: t.id, icon: 'tick', color: cat(t.category_id).color, name: t.title, done: !!t.done_at, note: t.done_at ? '끝낸 일' : placed(t) ? whenText(taskEvent(t)) : '날짜 없는 할 일', more: t.snippet, run: () => { close(); reveal(taskEvent(t)); } })),
   ] : [];
   const items = q.timed || !hits.length ? [...make, ...hits] : [...hits, ...make];

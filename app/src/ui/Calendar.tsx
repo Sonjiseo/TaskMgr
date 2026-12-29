@@ -12,7 +12,7 @@ const LANE = 26, DENSE = 22;
 /** 일정 글자 한 줄의 높이 */
 const LINE = 17;
 const describe = (o: Occurrence) =>
-  `${dayLabel(dayOf(o.start))} ${o.all_day ? '종일' : `${clock(minutesOf(o.start))}부터 ${clock(minutesOf(o.end))}`} ${o.task ? `할 일 ${o.task.done_at ? '끝냄 ' : ''}` : ''}${o.title}${o.body ? ', 기록 있음' : ''}`;
+  `${dayLabel(dayOf(o.start))} ${o.all_day ? '종일' : `${clock(minutesOf(o.start))}부터 ${clock(minutesOf(o.end))}`} ${o.task ? `할 일 ${o.task.done_at ? '끝냄 ' : ''}` : ''}${o.owner_name ? `${o.owner_name}의 ` : ''}${o.title}${o.body ? ', 기록 있음' : ''}`;
 
 interface Look { categories: Category[]; settings: Settings; palette: Palette; lifted: string | null }
 const useLook = (): Look => ({
@@ -29,7 +29,7 @@ const done = (o: Occurrence) => (o.task?.done_at ? ' dn' : '');
 function Chip({ s, n, look, solid, day, lane = LANE }: { s: Span; n: number; look: Look; solid: boolean; day: Day; lane?: number }) {
   const key = keyOf(s.o);
   return (
-    <button className={`ev chip at${solid ? '' : ' tl solo'}${done(s.o)}${s.before ? ' before' : ''}${s.after ? ' after' : ''}${look.lifted === key ? ' lift' : ''}`}
+    <button className={`ev chip at${solid ? '' : ' tl solo'}${done(s.o)}${s.o.owner ? ' own' : ''}${s.before ? ' before' : ''}${s.after ? ' after' : ''}${look.lifted === key ? ' lift' : ''}`}
       data-k={key} data-d={day} aria-label={describe(s.o)} onClick={open(s.o)} onDoubleClick={() => note(s.o)}
       style={{ ...paint(s.o, look), left: `calc(${(s.from / n) * 100}% + ${s.before ? 0 : 3}px)`, right: `calc(${((n - s.to - 1) / n) * 100}% + ${s.after ? 0 : 3}px)`, top: s.lane * lane + 1, height: lane - 2 }}>
       {!solid && <>{!s.o.task && <i className="dot" />}<small>{clock(minutesOf(s.o.start))}</small></>}
@@ -49,14 +49,14 @@ function TimeBlock({ b, day, look }: { b: Block; day: Day; look: Look }) {
   const lines = Math.max(1, Math.floor((Math.min(px, (hh * (at.clear - at.start)) / 60) - 4) / LINE));
   const first = dayOf(o.start) === day, last = dayOf(o.end) === day || at.end < 1440 || minutesOf(o.end) === 0;
   return (
-    <button className={`ev tb${done(o)}${lines > 1 ? '' : ' s'}${px < 28 ? ' low' : ''}${first ? '' : ' cut-t'}${last ? '' : ' cut-b'}${look.lifted === key ? ' lift' : ''}`}
+    <button className={`ev tb${done(o)}${o.owner ? ' own' : ''}${lines > 1 ? '' : ' s'}${px < 28 ? ' low' : ''}${first ? '' : ' cut-t'}${last ? '' : ' cut-b'}${look.lifted === key ? ' lift' : ''}`}
       data-k={key} data-d={day} data-s={o.start} aria-label={describe(o)} onClick={open(o)} onDoubleClick={() => note(o)}
       style={{ ...paint(o, look), '--ln': lines, zIndex: Math.min(3, at.layer), top: `calc(var(--hh)*${at.start / 60})`, height: px, left: `calc(${at.left}% + 2px)`, width: `calc(${at.width}% - 5px)` } as React.CSSProperties}>
       <span className="tx">
         <b className={o.body ? 'nt' : undefined}><Tick o={o} />{o.title}</b>
         <small>{clock(minutesOf(o.start))}<i>~{clock(minutesOf(o.end) || 1440)}</i></small>
       </span>
-      {last && <span className="rs" />}
+      {last && !o.owner && <span className="rs" />}
     </button>
   );
 }

@@ -10,6 +10,7 @@ import { animate, moving } from '../motion';
 import { categoryOf, change, HOUR, purge, refresh, saveSettings, say, setCategory, useApp, usePalette, type Tab } from '../state';
 import { Select } from './fields';
 import { RemindSelect } from './Remind';
+import { ShareTab } from './Share';
 import { Colors, Icon, Modal, Seg, Sure, useLast, useThumb } from './parts';
 import { whenText } from './Popover';
 import { Templates } from './Templates';
@@ -264,12 +265,13 @@ function Backup() {
   );
 }
 
-const PANES = { env: Env, grid: Grid, alert: Alerts, cat: Categories, tpl: Templates, bin: Trash, backup: Backup };
+const PANES = { env: Env, grid: Grid, alert: Alerts, share: ShareTab, cat: Categories, tpl: Templates, bin: Trash, backup: Backup };
 
 export function Settings() {
   const tab = useApp((a) => a.tab);
   const last = useLast(tab) ?? 'env';
   const cats = useApp((a) => a.categories.length), tpl = useApp((a) => a.templates.length), bin = useApp((a) => a.trash.length);
+  const asks = useApp((a) => a.sharing?.viewers.filter((v) => !v.active).length ?? 0);
   const nav = useThumb('[aria-current=page]');
   const pane = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -292,6 +294,7 @@ export function Settings() {
           {item('env', '디자인')}
           {item('grid', '달력')}
           {item('alert', '알림')}
+          {item('share', '공유', asks || undefined)}
           <h3>사용자 설정</h3>
           {item('cat', '카테고리', cats)}
           {item('tpl', '템플릿', tpl)}

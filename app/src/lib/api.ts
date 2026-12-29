@@ -1,18 +1,20 @@
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Alert, Command } from './types';
+import type { Alert, Command, ShareCommand } from './types';
 
 const DEV = import.meta.env.VITE_API ?? 'http://127.0.0.1:1421';
 
 /** 앱에서는 Tauri 명령으로, 브라우저에서 개발할 때는 `dev_server` 예제로 보낸다. */
-export async function call<T = null>(command: Command): Promise<T> {
-  if (isTauri()) return invoke<T>('call', { command });
+async function send<T>(to: 'call' | 'share_call', path: string, command: unknown): Promise<T> {
+  if (isTauri()) return invoke<T>(to, { command });
   if (!import.meta.env.DEV) throw '앱 안에서만 쓸 수 있습니다';
-  const res = await fetch(DEV, { method: 'POST', body: JSON.stringify(command) });
+  const res = await fetch(DEV + path, { method: 'POST', body: JSON.stringify(command) });
   const out = await res.json();
   if (!res.ok) throw out;
   return out;
 }
+export const call = <T = null>(command: Command) => send<T>('call', '', command);
+export const share = <T = null>(command: ShareCommand) => send<T>('share_call', '/share', command);
 
 export type Ask = { kind: 'quick' } | { kind: 'open' | 'alert'; alert: Alert } | { kind: 'notice'; text: string };
 /** 트레이, 단축키, 알림에서 화면에 부탁한 일 */

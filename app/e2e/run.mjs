@@ -17,6 +17,8 @@ const only = args; // 여러 이름을 줄 수 있다
 const server = spawn('npx', ['vite'], { stdio: 'ignore', detached: true });
 const dir = mkdtempSync(join(tmpdir(), 'team-calendar-e2e-'));
 const browser = await chromium.launch();
+// 준비하다 멈춰도 개발 서버를 남기지 않는다
+process.on('exit', () => { try { process.kill(-server.pid); } catch { /* 이미 끝남 */ } });
 const wait = async (url) => {
   for (let i = 0; i < 100; i++) {
     try { await fetch(url); return; } catch { await new Promise((r) => setTimeout(r, 100)); }
@@ -28,7 +30,7 @@ await wait('http://localhost:1420');
 {
   const page = await browser.newPage();
   await page.goto('http://localhost:1420');
-  await page.waitForSelector('.app,.broken', { timeout: 30000 });
+  await page.waitForSelector('.app,.broken', { timeout: 15000 });
   await page.waitForLoadState('networkidle');
   await page.close();
 }
@@ -42,16 +44,26 @@ async function one({ name, run, view, expected }) {
   const p = ++port;
   const api = spawn('src-tauri/target/debug/examples/dev_server', [join(dir, String(p)), String(p)], { stdio: 'ignore' });
   const url = `http://127.0.0.1:${p}`;
-  const errors = [];
+  const errors = [], peers = [];
   let page;
+  const caller = (base) => async (body, path = '') => {
+    const r = await fetch(base + path, { method: 'POST', body: JSON.stringify(body) });
+    const out = await r.json();
+    if (!r.ok) throw new Error(out);
+    return out;
+  };
+  /** 공유를 시험할 동료의 앱. 공유 포트는 서버 포트보다 1000 큰 번호를 쓴다 */
+  const peer = async (name) => {
+    const q = ++port, base = `http://127.0.0.1:${q}`;
+    peers.push(spawn('src-tauri/target/debug/examples/dev_server', [join(dir, String(q)), String(q)], { stdio: 'ignore' }));
+    await wait(base);
+    const send = caller(base);
+    await send({ cmd: 'setup', on: true, port: q + 1000, name }, '/share');
+    return { call: send, share: (c) => send(c, '/share'), addr: `127.0.0.1:${q + 1000}`, stop: () => peers.at(-1).kill() };
+  };
   try {
     await wait(url);
-    const call = async (body) => {
-      const r = await fetch(url, { method: 'POST', body: JSON.stringify(body) });
-      const out = await r.json();
-      if (!r.ok) throw new Error(out);
-      return out;
-    };
+    const call = caller(url);
     const context = await browser.newContext({ viewport: view, timezoneId: 'Asia/Seoul', locale: 'ko-KR' });
     page = await context.newPage();
     page.setDefaultTimeout(4000);
@@ -91,7 +103,7 @@ async function one({ name, run, view, expected }) {
     };
     const center = async (sel) => { const r = await page.locator(sel).first().boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, bottom: r.y + r.height, top: r.y }; };
     const shot = async (n) => { if (shots) { await page.waitForTimeout(450); await page.screenshot({ path: join(shots, `${n}.png`) }); } };
-    await run({ page, call, add, events, same, open, spot, drag, center, shot, until });
+    await run({ page, call, add, events, same, open, spot, drag, center, shot, until, peer, port: p, share: (c) => call(c, '/share') });
     assert.deepEqual(errors, []);
     console.log(`통과  ${name}`);
   } catch (e) {
@@ -100,7 +112,7 @@ async function one({ name, run, view, expected }) {
     if (shots) await page?.screenshot({ path: join(shots, `실패-${name}.png`) }).catch(() => {});
   } finally {
     await page?.context().close();
-    api.kill();
+    for (const c of [api, ...peers]) c.kill();
   }
 }
 
@@ -831,9 +843,69 @@ test('알림: 일정과 설정에서 바꾼다', async ({ page, open, add, call,
   });
 });
 
+test('공유: 요청하고 번호를 비교해 승인하고, 보고, 끝낸다', async ({ page, open, call, peer, share, port, shot, until, drag, center, spot }) => {
+  const you = await peer('이몽룡');
+  // 서버의 날짜와 화면의 날짜가 다르므로 화면 날짜를 지나지 않은 일정으로 만든다
+  const add = (title, h, more = {}) => you.call({ cmd: 'create_event', event: { category_id: 'meet', title, start: `2027-01-07T${h}:00`, end: `2027-01-07T${h + 1}:00`, ...more } });
+  await add('제품 회의', 13, { location: '3층' });
+  await add('비공개 면담', 15, { private: true });
+  await add('개인 일', 16, { category_id: 'base' });
+  await open();
+  await page.click('[aria-label="동료 추가와 공유 설정"]');
+  await page.fill('[aria-label="동료에게 보일 내 이름"]', '성춘향');
+  await page.fill('[aria-label="동료의 PC 이름이나 IP"]', you.addr);
+  await page.click('text=구독 요청');
+  await page.waitForSelector('.pc .code');
+  await page.waitForTimeout(300);
+  const viewer = (await you.share({ cmd: 'state' })).viewers[0];
+  assert.deepEqual([viewer.name, viewer.active, viewer.code], ['성춘향', false, await page.innerText('.pc .code')]);
+  await shot('share-wait');
+  await you.share({ cmd: 'allow', id: viewer.id, grants: { meet: 'full', base: 'busy' } });
+  await page.waitForSelector('.pc:has-text("일정 2개")', { timeout: 12000 });
+  // 내 일정도 공유하고, 온 요청을 화면에서 승인한다
+  await page.fill('[aria-label="동료에게 보일 내 이름"]', '춘향');
+  await share({ cmd: 'setup', on: false, port: port + 1000, name: '춘향' });
+  await page.click('text=동료의 구독 요청 받기');
+  await until(async () => assert.equal((await share({ cmd: 'state' })).on, true));
+  const asked = await you.share({ cmd: 'request', addr: `127.0.0.1:${(await share({ cmd: 'state' })).port}` });
+  await page.waitForSelector('.pc.ask', { timeout: 8000 });
+  assert.equal(await page.innerText('.pc.ask .code'), asked.code);
+  assert.ok(await page.locator('.pc.ask >> text=승인').isDisabled());
+  await choose(page, '[aria-label^="회의 공개 범위"]', '제목과 시간');
+  await page.locator('.pc.ask').scrollIntoViewIfNeeded();
+  await shot('share-ask');
+  await page.click('.pc.ask >> text=승인');
+  await until(async () => assert.deepEqual((await share({ cmd: 'state' })).viewers[0].grants, { meet: 'title' }));
+  await page.click('.set [aria-label="닫기"], dialog[open] [aria-label="닫기"]');
+  await page.waitForTimeout(400);
+  // 달력에 읽기 전용으로 보인다
+  assert.deepEqual((await page.locator('#cal .ev.own b').allInnerTexts()).sort(), ['일정 있음', '제품 회의']);
+  await shot('share-cal');
+  await drag(await center('#cal .ev.own:has-text("제품 회의")'), await spot('2027-01-06', 11));
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-col="2027-01-07"] .ev.own').count(), 2);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.click('#cal .ev.own:has-text("제품 회의")');
+  await page.waitForSelector('.pop:has-text("이몽룡, 회의")');
+  assert.equal(await page.locator('.pop >> text=편집').count(), 0);
+  await shot('share-pop');
+  await page.click('.pop >> text=내 일정으로 복사');
+  await until(async () => assert.deepEqual((await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).events.map((e) => [e.title, e.location]), [['제품 회의', '3층']]));
+  // 숨기고 다시 보인다
+  await page.click('.peer label');
+  await until(async () => assert.equal(await page.locator('#cal .ev.own').count(), 0));
+  await page.click('.peer label');
+  await until(async () => assert.equal(await page.locator('#cal .ev.own').count(), 2));
+  // 상대가 끝내면 사라진다
+  await you.share({ cmd: 'remove_viewer', id: viewer.id });
+  await share({ cmd: 'sync' });
+  await page.waitForSelector('.peer:has-text("공유가 끝났습니다")', { timeout: 8000 });
+  assert.equal(await page.locator('#cal .ev.own').count(), 0);
+}, { width: 1360, height: 900 });
+
 const list = tests.filter((t) => !only.length || only.some((o) => t.name.includes(o)));
 await Promise.all([0, 1, 2, 3].map(async () => { while (list.length) await one(list.shift()); }));
 await browser.close();
-process.kill(-server.pid);
 rmSync(dir, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);

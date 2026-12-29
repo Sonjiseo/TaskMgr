@@ -17,6 +17,7 @@ import { Icon, Modal, Seg, useLast } from './parts';
 import { Note } from './Note';
 import { Palette } from './Palette';
 import { Popover } from './Popover';
+import { Peers } from './Share';
 import { Report } from './Report';
 import { addCategory, Settings } from './Settings';
 import { Tasks } from './Tasks';
@@ -59,6 +60,7 @@ function Side() {
           <button className="ib" aria-label={`${c.name} 이름과 색 바꾸기`} onClick={() => useApp.setState({ tab: 'cat', picked: c.id })}><Icon name="dots" size={18} /></button>
         </div>
       ))}
+      <Peers />
       <button className="row lnk" style={{ marginTop: 18 }} onClick={openReport}><Icon name="sum" size={18} />주간보고</button>
       <button className="row lnk" onClick={() => useApp.setState({ tab: 'bin' })}>
         <Icon name="bin" size={18} />삭제된 일정{trash > 0 && ` ${trash}개`}
@@ -124,6 +126,7 @@ function Fly() {
 const openAlert = (a: Alert) => {
   const { events, tasks } = useApp.getState();
   if (!a.id) return;
+  if (a.id === 'share') return useApp.setState({ tab: 'share' });
   const task = tasks.find((t) => `task:${t.id}` === a.id), event = task ? taskEvent(task) : events.find((e) => e.id === a.id && e.date === a.date);
   if (event) return void reveal(event);
   jump(a.date);

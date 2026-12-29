@@ -23,7 +23,35 @@ export interface Occurrence extends EventInput {
   date: Day;
   /** 할 일을 달력에 놓은 것이면 원래 할 일. 이때 `id`는 `task:<할 일 ID>`다 */
   task?: Task;
+  /** 동료의 일정이면 그 동료. 보기만 할 수 있다 */
+  owner?: string;
+  owner_name?: string;
+  /** 동료가 붙인 카테고리 이름 */
+  category?: string;
 }
+
+export type Level = 'busy' | 'title' | 'full';
+/** 내 일정을 보는 동료 */
+export interface Viewer { id: string; name: string; active: boolean; code: string; addr: string; asked_at: number; seen_at: number | null; grants: Record<string, Level> }
+/** 내가 보는 동료 */
+export interface Source {
+  id: string; name: string; color: string; visible: boolean; addr: string;
+  /** `ended`: 상대가 공유를 끝냄 */
+  state: 'waiting' | 'active' | 'ended';
+  code: string; synced_at: number | null; error: string | null; count: number;
+}
+export interface Sharing { rev: number; on: boolean; port: number; name: string; host: string; addrs: string[]; trouble: string | null; viewers: Viewer[]; sources: Source[] }
+export type ShareCommand =
+  | { cmd: 'state' | 'sync' }
+  | { cmd: 'events'; from: Day; to: Day }
+  | { cmd: 'search'; q: string }
+  | { cmd: 'setup'; on: boolean; port: number; name: string }
+  | { cmd: 'request'; addr: string }
+  | { cmd: 'allow'; id: string; grants: Record<string, Level> }
+  | { cmd: 'remove_viewer' | 'remove_source'; id: string }
+  | { cmd: 'set_source'; id: string; name: string; color: string; visible: boolean }
+  | { cmd: 'copy'; owner: string; id: string; date: Day; category_id: string };
+
 export interface Task {
   id: string;
   category_id: string;

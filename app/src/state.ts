@@ -1,15 +1,15 @@
 import { flushSync } from 'react-dom';
 import { create } from 'zustand';
-import { call } from './lib/api';
+import { call, share } from './lib/api';
 import { addDays, addMonths, minutesBetween, dayOf, daysFrom, isWeekend, minutesOf, monthStart, nowWall, today, wall, weekStart, diffDays, type Day, type Wall } from './lib/dates';
 import { paletteOf } from './lib/themes';
 import { placed } from './lib/layout';
 import { everyDay } from './lib/repeat';
-import type { Category, Command, Data, EventInput, Occurrence, Scope, Settings, Task, Template } from './lib/types';
+import type { Category, Command, Data, EventInput, Occurrence, Scope, Settings, Sharing, Source, Task, Template } from './lib/types';
 import { morph, setMotion, transition } from './motion';
 
 export type View = 'month' | 'week' | 'day' | 'list';
-export type Tab = 'env' | 'grid' | 'alert' | 'cat' | 'tpl' | 'bin' | 'backup';
+export type Tab = 'env' | 'grid' | 'alert' | 'share' | 'cat' | 'tpl' | 'bin' | 'backup';
 export interface Rect { left: number; top: number; right: number; bottom: number }
 
 /** 시간표 위에 떠 있는 미리보기. 끌고 있거나, 새 일정의 제목을 입력하는 동안 보인다. */
@@ -51,6 +51,7 @@ interface State extends Data {
   /** 설정에서 고른 카테고리 */
   picked: string;
   pickedTemplate: string | null;
+  sharing: Sharing | null;
   snack: Snack | null;
   ghost: Ghost | null;
   fly: Fly | null;
@@ -64,7 +65,7 @@ export const useApp = create<State>(() => ({
   ready: false, broken: null, dark: media.matches, view: innerWidth < 640 ? 'day' : 'week', cur: today(), now: nowWall(),
   settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18, remind: 10, remind_day: -540, hotkey: '', tray: true, autostart: true },
   categories: [], counts: {}, events: [], tasks: [], trash: [], templates: [],
-  pop: null, editing: null, asking: null, noting: null, reporting: false, finding: false, side: JSON.parse(localStorage.getItem('tasks') ?? 'null') ?? innerWidth >= 1500, tab: null, picked: 'base', pickedTemplate: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
+  pop: null, editing: null, asking: null, noting: null, reporting: false, finding: false, side: JSON.parse(localStorage.getItem('tasks') ?? 'null') ?? innerWidth >= 1500, tab: null, picked: 'base', pickedTemplate: null, sharing: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
 }));
 const get = useApp.getState;
 const set = useApp.setState;
@@ -84,8 +85,10 @@ export function visibleDays(view: View, cur: Day, s: Settings): Day[] {
   const weeks = Math.ceil(diffDays(from, addMonths(cur, 1)) / 7);
   return daysFrom(from, weeks * 7).filter((d) => s.weekend || !isWeekend(d));
 }
+const SRC = 'src:';
+/** 동료의 일정은 카테고리 대신 동료에게 정한 색을 쓴다 */
 export const categoryOf = (list: Category[], id: string): Category =>
-  list.find((c) => c.id === id) ?? list[0] ?? { id, name: '', color: '#5b6470', visible: true };
+  (id.startsWith(SRC) ? get().sharing?.sources.find((s) => s.id === id.slice(SRC.length)) : undefined) ?? list.find((c) => c.id === id) ?? list[0] ?? { id, name: '', color: '#5b6470', visible: true };
 export const colorOf = (o: Occurrence) => categoryOf(get().categories, o.category_id).color;
 export const catChoices = (list: Category[]) => list.map((c) => ({ value: c.id, name: c.name, color: c.color }));
 
@@ -102,8 +105,10 @@ async function load(apply: (update: () => void) => void) {
   // 설정에 따라 보이는 범위가 달라지므로 어느 설정에서든 충분한 범위를 읽는다
   const [from, to] =
     view === 'month' ? [addDays(monthStart(cur), -7), addDays(addMonths(cur, 1), 14)] : [addDays(cur, -7), addDays(cur, 15)];
-  const data = await call<Data>({ cmd: 'load', from, to });
+  // 공유에 문제가 있어도 내 일정은 보여준다
+  const [data, theirs] = await Promise.all([call<Data>({ cmd: 'load', from, to }), share<Occurrence[]>({ cmd: 'events', from, to }).catch(() => [])]);
   if (n !== latest) return;
+  data.events.push(...theirs);
   data.events.push(...data.tasks.flatMap((t) => placed(t) ?? []));
   apply(() => set((s) => ({ ...data, view, cur, ready: true, broken: null, now: nowWall(), dark: isDark(data.settings), pop: s.pop })));
   setMotion(data.settings.motion);
@@ -115,6 +120,8 @@ const fail = (e: unknown) => say(typeof e === 'string' ? e : `문제가 생겼�
 
 export async function start() {
   try {
+    // 동료의 색을 알아야 하므로 먼저 읽는다
+    await readSharing().catch(() => {});
     await load((u) => u());
   } catch (e) {
     set({ broken: typeof e === 'string' ? e : String(e) });
@@ -220,7 +227,7 @@ export const blank = (day: Day, startMin: number, endMin: number, allDay = false
   title: '', location: '', body: '', all_day: allDay,
   start: wall(day, allDay ? 0 : startMin), end: wall(day, allDay ? 1440 : endMin), rrule: null, repeat_until: null, remind: null, private: false,
 });
-export const inputOf = ({ id: _id, date: _date, task: _task, ...input }: Occurrence): EventInput => input;
+export const inputOf = ({ id: _id, date: _date, task: _task, owner: _owner, owner_name: _name, category: _category, ...input }: Occurrence): EventInput => input;
 
 export const createEvent = (input: EventInput) =>
   change({ cmd: 'create_event', event: { ...input, title: input.title.trim() || '제목 없음' } }, '일정을 만들었습니다', { day: dayOf(input.start), start: input.start });
@@ -296,7 +303,7 @@ export async function reveal(e: Occurrence) {
   if (e.task) openTask(e.task, rect);
   else set({ pop: { kind: 'show', key: nextKey(), event: e, rect } });
 }
-export const note = (event: Occurrence) => set({ pop: null, ghost: null, noting: { key: nextKey(), event } });
+export const note = (event: Occurrence) => event.owner ? undefined : set({ pop: null, ghost: null, noting: { key: nextKey(), event } });
 /** 쓰는 동안 저장한다. 달력은 창을 닫을 때 다시 읽는다. */
 export function saveBody(id: string, date: Day, body: string): Promise<string> {
   const run = queue.then(() => call<string>({ cmd: 'set_body', id, date, body }));
@@ -338,6 +345,42 @@ export function newEvent() {
   openNew(day, start, start + 60, false);
 }
 export const closePop = () => set({ pop: null, ghost: null });
+
+// ---------- 공유 ----------
+
+/** 공유 상태를 읽고, 바뀌었으면 달력도 다시 읽는다. */
+export async function readSharing() {
+  const sharing = await share<Sharing>({ cmd: 'state' });
+  const old = get().sharing;
+  set({ sharing });
+  if (old && old.rev !== sharing.rev && get().ready) await refresh();
+}
+/** 공유 명령을 실행한다. 되지 않으면 이유를 알리고 `undefined`를 돌려준다. */
+export async function shareChange<T = null>(command: Parameters<typeof share>[0], message?: string): Promise<T | undefined> {
+  try {
+    const out = await share<T>(command);
+    if (message) say(message);
+    await readSharing();
+    return out;
+  } catch (e) {
+    fail(e);
+  }
+}
+export const setSource = ({ id, name, color, visible }: Source, patch: Partial<Source>) => {
+  morph(() => set((s) => ({ sharing: s.sharing && { ...s.sharing, sources: s.sharing.sources.map((o) => (o.id === id ? { ...o, ...patch } : o)) } })));
+  return shareChange({ cmd: 'set_source', id, name, color, visible, ...patch });
+};
+/** 동료의 일정을 내 일정으로 만든다. 이미지도 함께 옮긴다. */
+export async function copyShared(o: Occurrence) {
+  try {
+    await share({ cmd: 'copy', owner: o.owner!, id: o.id, date: o.date, category_id: blank(o.date, 0, 60).category_id });
+    say('내 일정으로 복사했습니다', { undo: true });
+    await refresh();
+  } catch (e) {
+    fail(e);
+  }
+}
+setInterval(() => { if (!document.hidden && get().ready) readSharing().catch(() => {}); }, 3000);
 
 // ---------- 바깥 변화 ----------
 

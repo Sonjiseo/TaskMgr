@@ -23,11 +23,9 @@ use team_calendar::{
     api::{self, Command},
     images,
     remind::{Alert, Reminder},
+    share::{self, Share, SharedStore as Shared},
     Settings, Store,
 };
-
-/// 데이터를 열지 못해도 이유를 화면에 보여줄 수 있도록 오류를 함께 담아 둔다.
-type Shared = Arc<Mutex<Result<Store, String>>>;
 
 fn with<T>(shared: &Shared, f: impl FnOnce(&mut Store) -> team_calendar::Result<T>) -> Result<T, String> {
     let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
@@ -37,6 +35,16 @@ fn with<T>(shared: &Shared, f: impl FnOnce(&mut Store) -> team_calendar::Result<
 #[tauri::command]
 async fn call(command: Command, store: State<'_, Shared>) -> Result<Value, String> {
     with(&store, |s| api::run(s, command))
+}
+
+/// 공유를 시작하지 못해도 내 일정은 쓸 수 있어야 한다
+type Sharing = Arc<Result<Share, String>>;
+
+#[tauri::command]
+async fn share_call(command: share::Command, sharing: State<'_, Sharing>) -> Result<Value, String> {
+    let sharing = sharing.inner().clone();
+    let run = move || sharing.as_ref().as_ref().map_err(|e| format!("공유 기능을 시작하지 못했습니다: {e}"))?.run(command);
+    tauri::async_runtime::spawn_blocking(run).await.map_err(|e| e.to_string())?
 }
 
 /// 폴더를 고르면 백업 위치를 바꾼다. 취소하면 `false`.
@@ -287,10 +295,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .register_asynchronous_uri_scheme_protocol("img", |ctx, req, out| {
-            let dir = ctx.app_handle().path().app_data_dir().map(|d| d.join(images::DIR));
+            let dir = ctx.app_handle().path().app_data_dir();
             let hash = req.uri().path().trim_start_matches('/').to_owned();
             tauri::async_runtime::spawn_blocking(move || {
-                let found = dir.ok().and_then(|d| images::load(&d, &hash));
+                let found = dir.ok().and_then(|d| images::load(&d.join(images::DIR), &hash).or_else(|| images::load(&share::image_dir(&d), &hash)));
                 let (status, mime, body) = match found {
                     Some((bytes, mime)) => (200, mime, bytes),
                     None => (404, "text/plain", Vec::new()),
@@ -302,7 +310,7 @@ fn main() {
                 out.respond(res.body(body).expect("올바른 응답"));
             });
         })
-        .invoke_handler(tauri::generate_handler![call, pick_backup_dir, open_backup_dir, save_image, open_link, take_asks, apply_system, snooze, test_alert])
+        .invoke_handler(tauri::generate_handler![call, share_call, pick_backup_dir, open_backup_dir, save_image, open_link, take_asks, apply_system, snooze, test_alert])
         .on_window_event(|w, e| {
             // 창을 닫아도 트레이에 남아 알림을 계속한다
             if let WindowEvent::CloseRequested { api, .. } = e {
@@ -331,6 +339,13 @@ fn main() {
             app.manage(Asks::default());
             app.manage(Mutex::new(Reminder::default()));
             let handle = app.handle().clone();
+            let to = handle.clone();
+            let sharing = Share::start(&dir, store.clone(), move |name| {
+                let now = chrono::Local::now().naive_local();
+                let text = "확인 번호를 비교하고 공개할 일정을 고르세요".into();
+                notify(&to, &Alert { id: "share".into(), date: now.date(), title: format!("{name} 님이 일정 구독을 요청했습니다"), text, end: now });
+            });
+            app.manage::<Sharing>(Arc::new(sharing.map_err(|e| e.to_string())));
             // 설치한 뒤 처음에만 자동 시작을 켠다. 그 뒤로는 작업 관리자에서 끈 것도 존중한다
             let first = with(&store, |s| s.once("autostart")).unwrap_or(false);
             if first {

@@ -102,7 +102,7 @@ function down(e: PointerEvent) {
   const col = at.closest<HTMLElement>('[data-col]');
   if (ev) {
     const o = get().events.find((o) => keyOf(o) === ev.dataset.k);
-    if (!o) return;
+    if (!o || o.owner) return;
     if (at.closest('.rs') && col) return void (drag = { ...base, kind: 'size', o, col });
     const cell = cellAt(e.clientX, e.clientY);
     const day = cell?.dataset.col ?? cell?.dataset.cell ?? ev.dataset.d!;

@@ -7,7 +7,9 @@ pub mod images;
 mod model;
 pub mod remind;
 mod repeat;
+mod net;
 mod search;
+pub mod share;
 mod store;
 
 pub use model::*;
