@@ -24,6 +24,8 @@ pub enum Command {
     DeleteTask { id: String },
     /// 제목, 장소, 본문, 카테고리 이름에서 찾는다
     Search { q: String },
+    /// 전에 쓴 장소
+    Places,
     AddCategory { name: String, color: String },
     SetCategory { category: Category },
     MoveCategory { id: String, by: isize },
@@ -66,6 +68,7 @@ pub fn run(store: &mut Store, command: Command) -> Result<Value> {
         SetTask { task } => json!(store.set_task(&task)?),
         DeleteTask { id } => json!(store.delete_task(&id)?),
         Search { q } => json!(store.search(&q)?),
+        Places => json!(store.places()?),
         AddCategory { name, color } => json!(store.add_category(&name, &color)?),
         SetCategory { category } => json!(store.set_category(&category)?),
         MoveCategory { id, by } => json!(store.move_category(&id, by)?),

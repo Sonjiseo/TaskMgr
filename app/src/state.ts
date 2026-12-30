@@ -71,7 +71,7 @@ interface State extends Data {
 const media = matchMedia('(prefers-color-scheme:dark)');
 export const useApp = create<State>(() => ({
   ready: false, broken: null, dark: media.matches, view: innerWidth < 640 ? 'day' : 'week', cur: today(), now: nowWall(),
-  settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', scale: 'normal', preview: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18, remind: 10, remind_day: -540, hotkey: '', holidays: true, holiday_auto: true, holiday_from: '', font: '', tray: true, autostart: true },
+  settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', scale: 'normal', preview: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18, remind: 10, remind_day: -540, places: true, hotkey: '', holidays: true, holiday_auto: true, holiday_from: '', font: '', tray: true, autostart: true },
   categories: [], counts: {}, events: [], tasks: [], trash: [], templates: [], holidays: NONE,
   pop: null, editing: null, asking: null, noting: null, reporting: false, finding: false, help: false, folded: localStorage.getItem('folded') === 'true', side: JSON.parse(localStorage.getItem('tasks') ?? 'null') ?? innerWidth >= 1500, tab: null, picked: 'base', pickedTemplate: null, sharing: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null, dropTo: null,
 }));

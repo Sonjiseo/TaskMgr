@@ -118,6 +118,16 @@ impl Store {
         db::categories(&self.db)
     }
 
+    /// 지금 있는 일정에 적힌 장소. 많이 쓴 것, 최근 것부터 보인다.
+    pub fn places(&self) -> Result<Vec<String>> {
+        let found = self
+            .db
+            .prepare("SELECT location FROM events WHERE location <> '' GROUP BY 1 ORDER BY count(*) DESC, max(start) DESC, 1 LIMIT 500")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(found)
+    }
+
     /// 카테고리별 일정 수. 반복 일정은 하나로 센다.
     pub fn counts(&self) -> Result<HashMap<String, i64>> {
         let found = self

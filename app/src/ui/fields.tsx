@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { call } from '../lib/api';
 import { addDays, addMonths, clock, dayLabel, daysFrom, dayOf, dayText, hoursText, minutesOf, monthStart, parseDay, parseTime, parts, wall, WEEKDAYS, weekName, weekNo, weekStart, type Day } from '../lib/dates';
 import { animate } from '../motion';
 import { useApp, useHoliday } from '../state';
@@ -116,6 +117,41 @@ export function DateField({ value, onChange, label, id, empty, className = 'in' 
         </Drop>
       )}
     </span>
+  );
+}
+
+/** 장소. 전에 쓴 장소에서 골라 넣을 수 있다. */
+export function PlaceField({ value, onChange, id, className }: { value: string; onChange: (v: string) => void; id?: string; className?: string }) {
+  const on = useApp((s) => s.settings.places);
+  const ref = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), key = useId();
+  const [known, setKnown] = useState<string[]>([]);
+  const [open, setOpen] = useState(false), [at, setAt] = useState(-1);
+  const word = value.trim().toLowerCase();
+  const found = !open || !on ? [] : known.filter((p) => p.toLowerCase().includes(word) && p !== value.trim())
+    .sort((a, b) => +b.toLowerCase().startsWith(word) - +a.toLowerCase().startsWith(word)).slice(0, 8);
+  const show = () => { setAt(-1); setOpen(true); };
+  const pick = (p: string) => { onChange(p); setOpen(false); };
+  useLayoutEffect(() => { list.current?.querySelector('[data-at]')?.scrollIntoView({ block: 'nearest' }); }, [at]);
+  return (
+    <>
+      <input ref={ref} id={id} className={className} aria-label="장소" placeholder="장소 또는 링크" autoComplete="off" value={value}
+        role="combobox" aria-expanded={found.length > 0} aria-autocomplete="list" aria-controls={found.length ? key : undefined} aria-activedescendant={found[at] ? `${key}${at}` : undefined}
+        onFocus={() => { if (on) call<string[]>({ cmd: 'places' }).then(setKnown, () => {}); show(); }} onClick={show} onBlur={() => setOpen(false)}
+        onChange={(e) => { onChange(e.target.value); show(); }}
+        onKeyDown={(e) => {
+          // 한글을 조합하는 중의 Enter는 글자를 마치는 것이다
+          if (e.nativeEvent.isComposing || !found.length) return;
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setAt(Math.max(-1, Math.min(found.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))); }
+          else if (e.key === 'Escape' || (e.key === 'Enter' && found[at])) shut(e, true, () => (e.key === 'Enter' ? pick(found[at]) : setOpen(false)));
+        }} />
+      {found.length > 0 && (
+        <Drop anchor={ref} role="listbox" aria-label="전에 쓴 장소" id={key}>
+          <div className="opts plc" ref={list}>
+            {found.map((p, i) => <button key={p} id={`${key}${i}`} type="button" role="option" tabIndex={-1} aria-selected={i === at} data-at={i === at || undefined} title={p} onPointerMove={() => i !== at && setAt(i)} onClick={() => pick(p)}><span>{p}</span></button>)}
+          </div>
+        </Drop>
+      )}
+    </>
   );
 }
 

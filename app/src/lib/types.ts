@@ -124,6 +124,8 @@ export interface Settings {
   remind_day: number;
   /** 빠른 입력을 여는 전역 단축키. 비어 있으면 쓰지 않는다 */
   hotkey: string;
+  /** 장소를 적을 때 전에 쓴 장소를 보여 준다 */
+  places: boolean;
   holidays: boolean;
   holiday_auto: boolean;
   /** 회사에서 정한 공휴일 주소나 파일 */
@@ -160,6 +162,7 @@ export type Command =
   | { cmd: 'add_task' | 'set_task'; task: Task }
   | { cmd: 'delete_task'; id: string }
   | { cmd: 'search'; q: string }
+  | { cmd: 'places' }
   | { cmd: 'add_category'; name: string; color: string }
   | { cmd: 'set_category'; category: Category }
   | { cmd: 'move_category'; id: string; by: number }

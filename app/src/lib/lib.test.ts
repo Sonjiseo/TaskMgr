@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { contrast, legible, on, PALETTE, tone } from './color';
 import { addDays, addMonths, diffDays, isDay, minutesBetween, wall, weekStart, parseDay, parseTime, weekName } from './dates';
-import { entryOf, linesOf, reportDoc } from './report';
+import { entryOf, linesOf, reportDoc, reportTitle } from './report';
 import { dayBlocks, fit, lastDay, spans } from './layout';
 import { THEMES } from './themes';
 import type { Occurrence } from './types';
@@ -123,6 +123,14 @@ describe('보고서', () => {
   const e = (title: string, start: string, end: string, more = {}) => entryOf({ ...o(start, end), title, ...more }, cat);
   const flat = (n: any): string => n.text ?? (n.content ?? []).map(flat).join(n.type === 'paragraph' ? '' : '|');
   const opts = { title: '보고', order: 'asc', detail: 'gist', group: 'day', place: true, total: true } as const;
+  it('제목은 고른 방법을 따른다', () => {
+    expect(reportTitle('2027-01-04', '2027-01-10', true)).toBe('2027년 1주차 주간 요약 (1/4~1/10)');
+    expect(reportTitle('2027-01-04', '2027-01-24', true)).toBe('2027년 1~3주차 주간 요약 (1/4~1/24)');
+    expect(reportTitle('2026-12-28', '2027-01-10', true)).toBe('2026년 53주차~2027년 1주차 주간 요약 (12/28~1/10)');
+    expect(reportTitle('2027-01-04', '2027-01-10', false)).toBe('2027년 1/4~1/10 일정 요약');
+    expect(reportTitle('2027-01-04', '2027-01-04', false)).toBe('2027년 1/4 일정 요약');
+    expect(reportTitle('2026-12-28', '2027-01-03', false)).toBe('2026년 12/28~2027년 1/3 일정 요약');
+  });
   it('시간 순서와 합계', () => {
     const list = [e('나', '2027-01-05T13:00', '2027-01-05T14:30'), e('가', '2027-01-04T10:00', '2027-01-04T11:00'), e('교육', '2027-01-07T00:00', '2027-01-09T00:00', { all_day: true })];
     expect(flat(reportDoc(list, opts))).toBe('보고|3건 2시간 30분|1월 4일 (월)|가 10:00~11:00|1월 5일 (화)|나 13:00~14:30|1월 7일 (목)|교육 1/7~1/8');

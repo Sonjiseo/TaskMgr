@@ -96,6 +96,7 @@ function Grid() {
           {hourPick('근무 시작', s.work_start, 0, 12, (work_start) => saveSettings({ work_start }))}~{hourPick('근무 종료', s.work_end, 13, 24, (work_end) => saveSettings({ work_end }))}
         </div></div>
         <div><span>미리보기 창</span><Seg label="미리보기 창" value={s.preview} options={[['small', '작게'], ['normal', '보통'], ['large', '크게']]} onPick={(preview) => saveSettings({ preview })} /></div>
+        <div><span>장소</span><label className="chk"><input type="checkbox" className="ck" checked={s.places} onChange={(e) => saveSettings({ places: e.target.checked })} />전에 쓴 장소 자동완성</label></div>
       </div>
       <div>
         <span className="lab">간격</span>

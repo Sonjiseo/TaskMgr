@@ -509,6 +509,23 @@ fn templates() {
     assert_eq!((names(&s).len(), s.templates().unwrap()[0].category_id.as_str()), (4, "meet"));
 }
 
+#[test]
+fn places_come_from_events_most_used_first() {
+    let dir = Dir::new("places");
+    let mut s = dir.open();
+    let mut add = |place: &str, day: &str| {
+        s.create_event(EventInput { location: place.into(), ..ev("회의", &format!("{day}T10:00"), &format!("{day}T11:00")) }).unwrap()
+    };
+    add("본관", "2027-01-04");
+    add(" 3층 ", "2027-01-05");
+    add("3층", "2027-01-06");
+    let last = add("별관", "2027-01-07");
+    add("", "2027-01-08");
+    assert_eq!(s.places().unwrap(), ["3층", "별관", "본관"]);
+    s.delete_event(&last, d("2027-01-07"), Scope::All).unwrap();
+    assert_eq!(s.places().unwrap(), ["3층", "본관"], "지운 일정의 장소는 나오지 않는다");
+}
+
 /// 1단계에서 만든 데이터와 백업을 그대로 쓸 수 있는지
 #[test]
 fn first_version_data_is_upgraded() {

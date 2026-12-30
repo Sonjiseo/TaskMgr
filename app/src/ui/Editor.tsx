@@ -6,7 +6,7 @@ import { fillTitle, parseBody, toMarkdown } from '../lib/rich';
 import { animate } from '../motion';
 import { catChoices, change, createEvent, say, updateEvent, useApp, type Editing } from '../state';
 import { Icon, Modal, useLast } from './parts';
-import { DateField, Select, TimeField } from './fields';
+import { DateField, Select, TimeField, PlaceField } from './fields';
 import { RemindSelect } from './Remind';
 import { RichEditor, useRich } from './Rich';
 
@@ -169,7 +169,7 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
           <div className="w">
             <Select id="ed-cat" label="카테고리" value={cat} options={catChoices(categories)} onPick={touch(setCat)} />
             <RemindSelect icon="bell" value={remind} allDay={allDay} onPick={touch(setRemind)} />
-            <span className="pl"><Icon name="pin" size={17} /><input id="ed-place" className="in" aria-label="장소" value={place} placeholder="장소 또는 링크" autoComplete="off" onChange={(e) => setPlace(e.target.value)} /></span>
+            <span className="pl"><Icon name="pin" size={17} /><PlaceField id="ed-place" className="in" value={place} onChange={setPlace} /></span>
             <label className="chk"><input type="checkbox" className="ck" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />공유하지 않음</label>
           </div>
         </div>

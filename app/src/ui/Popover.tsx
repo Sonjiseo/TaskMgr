@@ -6,7 +6,7 @@ import type { Occurrence } from '../lib/types';
 import { openLink } from '../lib/api';
 import { fillTitle } from '../lib/rich';
 import { blank, categoryOf, closePop, compose, copyShared, createEvent, deleteEvent, duplicate, edit, openNew, setDraft, nextKey, note, openTask, say, setView, useApp, type Pop, type Rect } from '../state';
-import { DateField, Select, TimeField } from './fields';
+import { DateField, Select, TimeField, PlaceField } from './fields';
 import { Icon, useLast } from './parts';
 import { remindName } from './Remind';
 import { unibody } from './Win';
@@ -163,7 +163,7 @@ function Quick({ day, start, end, allDay, input: given, copy }: Extract<Pop, { k
           </>}
         </div>
         <Icon name="pin" size={17} />
-        <input aria-label="장소" placeholder="장소 또는 링크" autoComplete="off" value={input.location} onChange={(e) => setInput({ ...input, location: e.target.value })} />
+        <PlaceField value={input.location} onChange={(location) => setInput({ ...input, location })} />
       </div>
       {error && <p className="err" role="alert">{error}</p>}
       <div className="chips">

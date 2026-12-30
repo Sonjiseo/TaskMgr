@@ -259,6 +259,8 @@ pub struct Settings {
     /// 따로 정하지 않은 일정의 알림. 시간이 있는 일정과 종일 일정을 나눈다
     pub remind: i32,
     pub remind_day: i32,
+    /// 장소를 적을 때 전에 쓴 장소를 보여 준다
+    pub places: bool,
     /// 공휴일을 달력에 보인다
     pub holidays: bool,
     /// 임시공휴일을 인터넷이나 아래에 정한 곳에서 받아 온다
@@ -306,6 +308,7 @@ impl Default for Settings {
             work_end: 18,
             remind: 10,
             remind_day: -540,
+            places: true,
             holidays: true,
             holiday_auto: true,
             holiday_from: String::new(),

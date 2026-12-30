@@ -1,5 +1,5 @@
 import type { JSONContent } from '@tiptap/core';
-import { clock, dayLabel, dayOf, hoursText, minutesBetween, minutesOf, shortRange, type Day, type Wall } from './dates';
+import { addDays, clock, dayLabel, dayOf, hoursText, minutesBetween, minutesOf, shortRange, weekName, type Day, type Wall } from './dates';
 import { isBar, lastDay } from './layout';
 import { parseBody } from './rich';
 import { isUml } from './uml';
@@ -74,6 +74,18 @@ function details(e: Entry, detail: Detail): JSONContent[] {
   if (!shown.length) return [];
   if (lines.length > GIST) shown.push(`외 ${lines.length - GIST}줄`);
   return [{ type: 'bulletList', content: shown.map((l) => ({ type: 'listItem', content: [para(text(l))] })) }];
+}
+
+/** 주차로 고르면 `2027년 1~3주차 주간 요약`, 날짜로 고르면 `2027년 1/4~1/12 일정 요약` */
+export function reportTitle(from: Day, to: Day, weeks: boolean) {
+  const [y, z] = [from, to].map((d) => +d.slice(0, 4));
+  if (!weeks) {
+    const [a, b] = shortRange(from, to).split('~');
+    return `${y}년 ${a}${from === to ? '' : `~${y === z ? '' : `${z}년 `}${b}`} 일정 요약`;
+  }
+  const last = addDays(to, -6), [a, b] = [weekName(from), weekName(last)];
+  const name = a === b ? a : a.split(' ')[0] === b.split(' ')[0] ? `${a.replace('주차', '')}~${b.split(' ')[1]}` : `${a}~${b}`;
+  return `${name} 주간 요약 (${shortRange(from, to)})`;
 }
 
 export interface Options { title: string; order: Order; detail: Detail; group: Group; place: boolean; total: boolean }

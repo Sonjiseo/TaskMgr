@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { call } from '../lib/api';
 import { addDays, dayLabel, dayOf, daysFrom, diffDays, isDay, shortRange, wall, weekName, weekStart, type Day } from '../lib/dates';
 import { lastDay } from '../lib/layout';
-import { entryOf, reportDoc, sorted, type Detail, type Entry, type Group, type Order } from '../lib/report';
+import { entryOf, reportDoc, reportTitle, sorted, type Detail, type Entry, type Group, type Order } from '../lib/report';
 import { toMarkdown } from '../lib/rich';
 import type { Data } from '../lib/types';
 import { categoryOf, change, note, say, useApp } from '../state';
@@ -19,6 +19,7 @@ const PAGE = { width: 680, height: 1010 };
 function Body() {
   const first = useApp((s) => s.settings.first_day), today = useApp((s) => dayOf(s.now)), cur = useApp((s) => s.cur);
   const [range, setRange] = useState(() => { const from = weekStart(cur, first); return { from, to: addDays(from, 6) }; });
+  const [weekly, setWeekly] = useState(true);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [order, setOrder] = useState<Order>('asc');
@@ -42,9 +43,7 @@ function Body() {
     return () => { on = false; };
   }, [from, to]);
 
-  const isWeek = valid && from === weekStart(from, first) && diffDays(from, to) === 6;
-  const span = `${shortRange(from, to)}`;
-  const title = `${isWeek ? `${weekName(from)} 주간보고` : '업무 보고'} (${span})`;
+  const title = valid ? reportTitle(from, to, weekly) : '일정 요약';
   const list = useMemo(() => sorted(entries, order), [entries, order]);
   const picked = list.filter((e) => !off.has(e.key));
   const doc = useMemo(() => reportDoc(picked, { title, order, detail, group, place: true, total: true }), [entries, off, title, order, detail, group]);
@@ -52,8 +51,15 @@ function Body() {
   const toggle = (keys: string[], on: boolean) => setOff((o) => { const n = new Set(o); for (const k of keys) on ? n.delete(k) : n.add(k); return n; });
 
   const weeks = daysFrom(weekStart(today, first), 1).flatMap((w) => Array.from({ length: 18 }, (_, i) => addDays(w, (3 - i) * 7)));
-  if (isWeek && !weeks.includes(from)) weeks.push(from);
-  const pickWeek = (w: Day) => setRange({ from: w, to: addDays(w, 6) });
+  // 주차로 고를 때 `to`는 마지막 주의 끝 날이다
+  const last = weekly ? addDays(to, -6) : to;
+  const choices = (w: Day) => [...(weeks.includes(w) ? weeks : [...weeks, w].sort().reverse())].map((v) => ({ value: v, name: weekName(v), note: v === weekStart(today, first) ? '이번 주' : shortRange(v, addDays(v, 6)) }));
+  const span = (a: Day, b: Day) => setRange({ from: a, to: addDays(b, 6) });
+  const turn = (by: number) => span(addDays(from, by), addDays(last, by));
+  const byWeek = (on: boolean) => {
+    if (on) { const a = isDay(from) ? weekStart(from, first) : weekStart(today, first); span(a, isDay(to) && to >= a ? weekStart(to, first) : a); }
+    setWeekly(on);
+  };
 
   const paper = useRef<HTMLDivElement>(null);
   const copy = async () => {
@@ -106,7 +112,7 @@ function Body() {
     const input = { category_id: categoryOf(useApp.getState().categories, 'due').id, title, location: '', body, all_day: true, start: wall(day), end: wall(addDays(day, 1)), rrule: null, repeat_until: null, remind: -1,
       // 여러 일정의 내용이 섞여 있으므로 카테고리를 공유해도 보내지 않는다
       private: true };
-    const id = await change<string>({ cmd: 'create_event', event: input }, '보고서를 일정으로 저장했습니다');
+    const id = await change<string>({ cmd: 'create_event', event: input }, '요약을 일정으로 저장했습니다');
     if (!id) return;
     close();
     note({ ...input, id, date: day });
@@ -119,15 +125,19 @@ function Body() {
       <div className="rp">
         <div className="pickr">
           <div className="wkp">
-            <button className="ib" aria-label="이전 주" onClick={() => pickWeek(addDays(weekStart(from, first), -7))}><Icon name="left" size={18} /></button>
-            <Select label="주차" holder="기간 직접 지정" value={isWeek ? from : null} onPick={pickWeek}
-              options={weeks.map((w) => ({ value: w, name: weekName(w), note: w === weekStart(today, first) ? '이번 주' : shortRange(w, addDays(w, 6)) }))} />
-            <button className="ib" aria-label="다음 주" onClick={() => pickWeek(addDays(weekStart(from, first), 7))}><Icon name="right" size={18} /></button>
+            <Seg label="기간을 고르는 방법" value={weekly} options={[[true, '주차'], [false, '날짜']]} onPick={byWeek} />
+            {weekly && <><span className="sp" />
+              <button className="ib" aria-label="이전 주" onClick={() => turn(-7)}><Icon name="left" size={18} /></button>
+              <button className="ib" aria-label="다음 주" onClick={() => turn(7)}><Icon name="right" size={18} /></button></>}
           </div>
-          <div className="wkp">
+          {/* 한 주만 고른 상태에서 시작을 바꾸면 끝도 함께 옮긴다 */}
+          {weekly ? <div className="wkp wksel">
+            <Select label="시작 주차" value={from} options={choices(from)} onPick={(w) => span(w, from === last || w > last ? w : last)} />~
+            <Select label="마지막 주차" value={last} options={choices(last)} onPick={(w) => span(w < from ? w : from, w)} />
+          </div> : <div className="wkp">
             <DateField label="시작 날짜" value={from} onChange={(d) => setRange((r) => ({ from: d, to: isDay(d) && r.to < d ? d : r.to }))} />~
             <DateField label="종료 날짜" value={to} onChange={(d) => setRange((r) => ({ ...r, to: d }))} />
-          </div>
+          </div>}
           {!valid && <p className="err" role="alert">{isDay(from) && isDay(to) && from <= to ? '1년까지 고를 수 있습니다' : '종료 날짜는 시작 날짜보다 빠를 수 없습니다'}</p>}
           <div className="cnt">
             <label className="chk"><input type="checkbox" className="ck" checked={list.length > 0 && picked.length === list.length} onChange={(e) => toggle(list.map((x) => x.key), e.target.checked)} />
@@ -157,7 +167,7 @@ function Body() {
             <Seg label="본문" value={detail} options={[['title', '제목만'], ['gist', '요점'], ['full', '기록 전체']]} onPick={setDetail} />
             <Seg label="묶기" value={group} options={[['day', '날짜별'], ['category', '카테고리별']]} onPick={setGroup} />
           </div>
-          <div className="pap" ref={paper} tabIndex={0} role="region" aria-label="보고서 미리보기">
+          <div className="pap" ref={paper} tabIndex={0} role="region" aria-label="요약 미리보기">
             {picked.length ? <RichView body={body} /> : <p className="sm">넣을 일정을 고르세요</p>}
           </div>
           <div className="ft">

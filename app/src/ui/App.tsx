@@ -100,7 +100,6 @@ function Side() {
   const cats = useApp((s) => s.categories), trash = useApp((s) => s.trash.length);
   return (
     <aside id="side" aria-label="캘린더 목록">
-      <button className="btn k" onClick={newEvent}><Icon name="plus" />새 일정</button>
       <Mini />
       <Fold id="mine" name="내 캘린더" count={cats.length} action={<button className="ib" aria-label="카테고리 추가" onClick={addCategory}><Icon name="plus" size={18} /></button>}>{cats.map((c) => (
         <div className="row" key={c.id}>
@@ -302,7 +301,6 @@ export function App() {
           <button className="ib" aria-label="이전" onClick={() => go(-1)}><Icon name="left" /></button>
           <button className="btn o" onClick={toToday}>오늘</button>
           <button className="ib" aria-label="다음" onClick={() => go(1)}><Icon name="right" /></button>
-          {folded && <button className="btn k wideonly" onClick={newEvent}><Icon name="plus" size={18} />새 일정</button>}
           <span className="sp" />
           <button className="srch" aria-label="검색과 빠른 입력 (Ctrl K)" onClick={find}><Icon name="find" size={18} /><span>검색, 빠른 입력</span><kbd>Ctrl K</kbd></button>
           <Seg label="보기" value={view} options={VIEWS} onPick={(v) => setView(v)} />
@@ -311,6 +309,7 @@ export function App() {
         </header>
         <Side />
         <Calendar />
+        <button className="fab" aria-label="새 일정" title="새 일정 (N)" onClick={newEvent}><Icon name="plus" size={24} /></button>
         {tasks && <Tasks />}
         <footer className="foot"><button onClick={() => useApp.setState({ help: true })}>단축키 <kbd>?</kbd></button></footer>
       </div>
