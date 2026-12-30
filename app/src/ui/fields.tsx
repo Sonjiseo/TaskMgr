@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { addDays, addMonths, clock, dayLabel, daysFrom, dayOf, dayText, hoursText, minutesOf, monthStart, parseDay, parseTime, parts, wall, WEEKDAYS, weekName, weekStart, type Day } from '../lib/dates';
+import { addDays, addMonths, clock, dayLabel, daysFrom, dayOf, dayText, hoursText, minutesOf, monthStart, parseDay, parseTime, parts, wall, WEEKDAYS, weekName, weekNo, weekStart, type Day } from '../lib/dates';
 import { animate } from '../motion';
 import { useApp, useHoliday } from '../state';
 import { Icon, type IconName } from './parts';
@@ -55,7 +55,7 @@ export function MonthGrid({ at, onPick, mark, onWeek }: { at: Day; onPick: (d: D
         {onWeek && <i>주</i>}
         {Array.from({ length: 7 }, (_, i) => <i key={i}>{WEEKDAYS[(first + i) % 7]}</i>)}
         {daysFrom(weekStart(month, first), 42).flatMap((d, i) => [
-          onWeek && i % 7 === 0 && <button key={`w${d}`} type="button" className="wn" aria-label={`${weekName(d)} 보기`} title={weekName(d)} onClick={() => onWeek(d)}>{weekName(d).match(/(\d)주/)![1]}</button>,
+          onWeek && i % 7 === 0 && <button key={`w${d}`} type="button" className="wn" aria-label={`${weekName(d)} 보기`} title={weekName(d)} onClick={() => onWeek(d)}>{weekNo(d)}</button>,
           <button key={d} type="button" aria-label={[dayLabel(d), holiday(d)].filter(Boolean).join(' ')} title={holiday(d)} onClick={() => onPick(d)}
             className={`${d.slice(0, 7) !== month.slice(0, 7) ? 'out ' : ''}${mark(d)}${d === now ? ' today' : ''}${holiday(d) ? ' hd1' : ''}`}>{parts(d).d}</button>,
         ])}

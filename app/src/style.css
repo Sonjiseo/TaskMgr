@@ -534,3 +534,21 @@ dialog.find #snack:not([hidden]){position:static;width:auto;max-width:none;margi
 .sheet .f .pl{flex:1 1 180px;min-width:0}.sheet .f .pl .in{width:100%}
 .shr .my{align-items:center}.shr .my b{font-size:17px;font-variant-numeric:tabular-nums;user-select:text}
 dialog .nm{display:grid;gap:16px;padding:4px 22px 22px}.nm .in{width:100%}
+#title small{font-size:.72em;font-weight:600;color:var(--mute);margin-left:4px}
+.mini .wn{padding:0}
+/* 연결되지 않은 구독 */
+.peer label>span{min-width:0;overflow:hidden;text-overflow:ellipsis}.peer small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.noc{display:grid;place-items:center;flex:none;width:28px;height:28px;color:var(--mute);cursor:help}
+/* 설정: 이름과 고르는 칸을 한 줄에 둔다 */
+.two.env{grid-template-columns:308px minmax(0,1fr);gap:0 28px}
+.fl.rw{gap:12px}.fl.rw>div{display:grid;grid-template-columns:84px minmax(0,1fr);gap:0 10px;align-items:center}
+.fl.rw>div>span:first-child{margin:0}.fl.rw .seg{justify-self:start}.fl>div>.fd{font-weight:inherit;margin:0}
+.fl .w{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.al.rw{max-width:560px}.al.rw>div{grid-template-columns:172px minmax(0,1fr)}.al .sm{display:block;margin:2px 0 0;font-weight:400}
+.hol .fl{gap:12px}.hol .chk .btn{margin-left:auto}
+.shr .me{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.shr .me .in{flex:1 1 200px;width:auto}.shr .my .in{width:88px;height:36px;font-size:14px}
+.en.nw{flex-wrap:nowrap!important}.en.nw .in{flex:1;min-width:0}
+.bkd{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.bkd .path{flex:1 1 280px;min-width:0}
+.md{grid-template-columns:164px minmax(0,1fr);gap:0 22px}
+@media(max-width:700px){.two.env,.md{grid-template-columns:minmax(0,1fr)}.two.env{gap:20px}.al.rw>div{grid-template-columns:128px minmax(0,1fr)}}
+.env .fl.rw{gap:10px}.env .fl.rw>div{grid-template-columns:76px minmax(0,1fr)}.env .fl .sw{gap:5px}.env .fl .sw button,.env .fl .sw label{width:29px;height:29px}.env .fl .sw button:first-child{width:44px}.themes{margin-bottom:18px}

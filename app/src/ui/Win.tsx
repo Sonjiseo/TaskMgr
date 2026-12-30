@@ -1,11 +1,11 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { inApp } from '../lib/api';
+import { asApp, inApp } from '../lib/api';
 import { useApp } from '../state';
 
-/** 제목 표시줄을 따로 두지 않고 앱의 맨 윗줄을 함께 쓴다. 브라우저에서 시험할 때는 `localStorage.unibody`로 켠다 */
-export const unibody = inApp || (import.meta.env.DEV && localStorage.getItem('unibody') === 'true');
+/** 제목 표시줄을 따로 두지 않고 앱의 맨 윗줄을 함께 쓴다. */
+export const unibody = asApp;
 if (unibody) document.documentElement.classList.add('uni');
 
 /** 대화상자가 열려 있으면 바깥은 누를 수 없으므로 맨 위 대화상자를 돌려준다. */

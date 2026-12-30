@@ -40,6 +40,8 @@ export const applyScale = (scale: string) => { if (inApp) void invoke('set_scale
 export const pickBackupDir = () => invoke<boolean>('pick_backup_dir');
 export const openBackupDir = () => invoke<void>('open_backup_dir');
 export const inApp = isTauri();
+/** 앱에서만 보이는 것을 보일지. 브라우저에서 시험할 때는 `localStorage.unibody`로 켠다 */
+export const asApp = inApp || (import.meta.env.DEV && localStorage.getItem('unibody') === 'true');
 
 /** 이미지를 저장하고 해시를 돌려준다. */
 export async function saveImage(file: Blob): Promise<string> {

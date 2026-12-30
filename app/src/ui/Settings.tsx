@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { applySystem, applyScale, call, inApp, openBackupDir, pickBackupDir, testAlert } from '../lib/api';
+import { applySystem, applyScale, call, asApp, openBackupDir, pickBackupDir, testAlert } from '../lib/api';
 import { on, toneVars } from '../lib/color';
 import { clock, dayLabel, dayOf, minutesOf, today } from '../lib/dates';
 import { FONTS } from '../lib/fonts';
@@ -48,8 +48,8 @@ function Env() {
     <div className="cards themes">
       {THEMES.map((t) => <Card key={t.id} on={s.design === t.id} name={t.name} tip={t.note} onPick={(e) => saveSettings({ design: t.id, shape: t.shape, accent: '' }, { x: e.clientX, y: e.clientY })}>{mini(t)}</Card>)}
     </div>
-    <div className="two">
-      <div className="fl">
+    <div className="two env">
+      <div className="fl rw">
         <div><span>밝기</span><Seg label="밝기" value={s.theme} options={[['auto', '시스템'], ['light', '라이트'], ['dark', '다크']]} onPick={(theme, e) => saveSettings({ theme }, { x: e.clientX, y: e.clientY })} /></div>
         <div><span>강조색</span><Colors own={paletteOf(s, dark).acc} value={s.accent} onPick={(accent) => saveSettings({ accent })} /></div>
         <div><span>전체 크기</span><Seg label="전체 크기" value={s.scale} options={[['small', '작게'], ['normal', '보통']]} onPick={(scale) => void saveSettings({ scale }).then(() => applyScale(scale))} /></div>
@@ -88,10 +88,13 @@ function Grid() {
     <Select label={label} value={value} onPick={save} options={Array.from({ length: to - from + 1 }, (_, i) => ({ value: from + i, name: `${from + i}시` }))} />
   );
   return (
-    <div className="two">
-      <div className="fl">
+    <div className="two env">
+      <div className="fl rw">
         <div><span>한 주의 시작</span><Seg label="한 주의 시작" value={s.first_day} options={[[1, '월요일'], [0, '일요일']]} onPick={(first_day) => saveSettings({ first_day })} /></div>
         <div><span>주말</span><Seg label="주말" value={s.weekend} options={[[true, '표시'], [false, '숨김']]} onPick={(weekend) => saveSettings({ weekend })} /></div>
+        <div><span>근무 시간</span><div className="w">
+          {hourPick('근무 시작', s.work_start, 0, 12, (work_start) => saveSettings({ work_start }))}~{hourPick('근무 종료', s.work_end, 13, 24, (work_end) => saveSettings({ work_end }))}
+        </div></div>
         <div><span>미리보기 창</span><Seg label="미리보기 창" value={s.preview} options={[['small', '작게'], ['normal', '보통'], ['large', '크게']]} onPick={(preview) => saveSettings({ preview })} /></div>
       </div>
       <div>
@@ -100,10 +103,6 @@ function Grid() {
           {([['cozy', '여유'], ['normal', '보통'], ['tight', '촘촘']] as const).map(([v, name]) => (
             <Card key={v} on={s.density === v} name={name} note={hours(HOUR[v])} onPick={() => saveSettings({ density: v })}>{density(HOUR[v])}</Card>
           ))}
-        </div>
-        <span className="lab">근무 시간</span>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          {hourPick('근무 시작', s.work_start, 0, 12, (work_start) => saveSettings({ work_start }))}~{hourPick('근무 종료', s.work_end, 13, 24, (work_end) => saveSettings({ work_end }))}
         </div>
       </div>
     </div>
@@ -116,11 +115,10 @@ function Alerts() {
   const s = useApp((a) => a.settings);
   const system = (patch: Partial<S>) => void saveSettings(patch).then(applySystem).then((bad) => bad.forEach((t) => say(t)));
   return (
-    <div className="fl al">
-      <div><span>일정 알림</span><RemindSelect label="일정 알림" base={false} allDay={false} value={s.remind} onPick={(m) => saveSettings({ remind: m! })} /></div>
+    <div className="fl rw al">
+      <div><span>일정 알림</span><div className="w"><RemindSelect label="일정 알림" base={false} allDay={false} value={s.remind} onPick={(m) => saveSettings({ remind: m! })} />{asApp && <button className="btn" onClick={() => void testAlert()}>시험</button>}</div></div>
       <div><span>종일 일정과 기한 알림</span><RemindSelect label="종일 일정 알림" base={false} allDay value={s.remind_day} onPick={(m) => saveSettings({ remind_day: m! })} /></div>
-      {inApp && <div><button className="btn o" onClick={() => void testAlert()}>알림 시험</button></div>}
-      <div><span>빠른 입력 단축키 <small className="sm">다른 프로그램에서도 열림</small></span><Select label="빠른 입력 단축키" value={s.hotkey} onPick={(hotkey) => system({ hotkey })} options={[...HOTKEYS.map((k) => ({ value: k, name: k.replaceAll('+', ' ') })), { value: '', name: '쓰지 않음' }]} /></div>
+      <div><span>빠른 입력 단축키<small className="sm">다른 프로그램에서도 열림</small></span><Select label="빠른 입력 단축키" value={s.hotkey} onPick={(hotkey) => system({ hotkey })} options={[...HOTKEYS.map((k) => ({ value: k, name: k.replaceAll('+', ' ') })), { value: '', name: '쓰지 않음' }]} /></div>
       <label className="chk"><input type="checkbox" className="ck" checked={s.tray} onChange={(e) => saveSettings({ tray: e.target.checked })} />창을 닫아도 트레이에서 계속 실행</label>
       <label className="chk"><input type="checkbox" className="ck" checked={s.autostart} onChange={(e) => system({ autostart: e.target.checked })} />로그인할 때 자동 시작</label>
     </div>
@@ -147,20 +145,17 @@ function CategoryForm({ c, index, count }: { c: Category; index: number; count: 
   return (
     <div className="dt">
       <div>
-        <label className="lab" htmlFor="cat-name">이름</label>
+        <label className="lab" htmlFor="cat-name">이름과 순서</label>
+        <div className="en nw">
         <input id="cat-name" className="in" value={name} maxLength={20} autoComplete="off"
           onChange={(e) => { setName(e.target.value); pending.current = e.target.value; clearTimeout(wait.current); wait.current = window.setTimeout(flush, 300); }}
           onBlur={() => { flush(); if (!name.trim()) setName(c.name); }} />
-      </div>
-      <div><span className="lab">색</span><Colors value={c.color} onPick={(color) => setCategory({ ...latest.current, color })} /></div>
-      <OpenTo c={c} />
-      <div>
-        <span className="lab">목록 순서</span>
-        <div className="en">
           <button className="btn o" disabled={!index} aria-label="위로" onClick={() => change({ cmd: 'move_category', id: c.id, by: -1 })}><Icon name="up" size={18} /></button>
           <button className="btn o" disabled={index === count - 1} aria-label="아래로" onClick={() => change({ cmd: 'move_category', id: c.id, by: 1 })}><Icon name="down" size={18} /></button>
         </div>
       </div>
+      <div><span className="lab">색</span><Colors value={c.color} onPick={(color) => setCategory({ ...latest.current, color })} /></div>
+      <OpenTo c={c} />
       <div>
         <span className="lab">미리보기</span>
         <div className={`pv${s.shape === 'bar' ? ' bar' : ''}`}><div className="g2">
@@ -254,13 +249,13 @@ function Backup() {
         <button className="btn k" disabled={busy} onClick={() => run(async () => { await call({ cmd: 'backup_now' }); return '백업했습니다'; })}>지금 백업</button>
       </div>
       <span className="lab">백업 폴더</span>
-      <div className="path">{b.dir}</div>
-      {inApp && (
-        <div style={{ display: 'flex', gap: 8, margin: '10px 0 0' }}>
+      <div className="bkd">
+        <div className="path">{b.dir}</div>
+        {asApp && <>
           <button className="btn o" disabled={busy} onClick={() => run(async () => (await pickBackupDir()) && '백업 폴더를 바꿨습니다')}>폴더 바꾸기</button>
           <button className="btn" onClick={() => void openBackupDir().catch((e) => say(String(e)))}>폴더 열기</button>
-        </div>
-      )}
+        </>}
+      </div>
       <span className="lab" style={{ marginTop: 24 }}>백업 목록</span>
       {b.list.map((x) => (
         <div className="tr bk" key={x.name}>

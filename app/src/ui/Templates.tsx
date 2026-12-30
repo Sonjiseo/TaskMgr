@@ -62,7 +62,7 @@ function Form({ t }: { t: Template }) {
           <Select id="tpl-min" label="길이" value={v.minutes} onPick={(minutes) => set({ minutes })}
             options={[...DURATIONS, ...(DURATIONS.some(([m]) => m === v.minutes) ? [] : [[v.minutes, `${v.minutes}분`] as [number, string]])].map(([value, name]) => ({ value, name }))} /></div>
       </div>
-      <div><span className="lab">본문</span><RichEditor rich={rich} /></div>
+      <RichEditor rich={rich} />
       <p className="sm">제목에 {'{날짜}'}는 일정 날짜로 바뀝니다. 자동 저장</p>
       <div className="en act">
         <button className="btn k" onClick={use}>이 템플릿으로 일정 만들기</button>

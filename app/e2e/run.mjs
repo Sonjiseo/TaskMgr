@@ -361,6 +361,8 @@ test('환경설정이 저장되고 다시 열어도 유지된다', async ({ page
   await page.click('[aria-label="설정"]');
   await page.waitForTimeout(450);
   await shot('settings');
+  // 디자인의 모든 항목이 스크롤 없이 보인다
+  assert.equal(await page.locator('.pane').evaluate((e) => e.scrollHeight - e.clientHeight), 0);
   for (const t of ['다크', '채움', '최소', '달력', '촘촘', '일요일', '숨김', '디자인']) if (t === '달력' || t === '디자인') { await page.click(`.nav >> text=${t}`); if (t === '디자인') await shot('settings-grid'); } else await page.click(`.pane button:has(:text-is("${t}")), .pane .seg button:text-is("${t}")`);
   await page.click('.pane [aria-label="색 #0c7d79"]');
   await until(async () => {
@@ -676,7 +678,7 @@ test('주간보고: 기간, 고르기, 순서, 복사, 한 장 인쇄, 저장', 
   await page.keyboard.press('r');
   await page.waitForTimeout(450);
   const text = () => page.innerText('.pap .rt');
-  await until(async () => assert.match(await text(), /1월 1주차 주간보고 \(1\/4~1\/10\)/));
+  await until(async () => assert.match(await text(), /2027년 1주차 주간보고 \(1\/4~1\/10\)/));
   assert.match(await text(), /4건 4시간 30분 \(기본 3시간, 회의 1시간 30분\)/);
   assert.match(await text(), /예산 검토\s+외 1줄/);
   await page.click('.it:has-text("점심")');
@@ -689,7 +691,7 @@ test('주간보고: 기간, 고르기, 순서, 복사, 한 장 인쇄, 저장', 
   await page.click('.prv >> text="복사"');
   await page.waitForSelector('text=서식까지 복사했습니다');
   const clip = await page.evaluate(async () => { const [c] = await navigator.clipboard.read(); return Promise.all(['text/html', 'text/plain'].map(async (t) => (await c.getType(t)).text())); });
-  assert.match(clip[0], /<h1>.*주간보고/); assert.match(clip[1], /^# 1월 1주차/);
+  assert.match(clip[0], /<h1>.*주간보고/); assert.match(clip[1], /^# 2027년 1주차/);
   // 기간을 직접 고른다
   await page.fill('.rp [aria-label="종료 날짜"]', '1/12');
   await until(async () => assert.match(await text(), /업무 보고 \(1\/4~1\/12\)[^]*다음 주 일/));
@@ -697,14 +699,14 @@ test('주간보고: 기간, 고르기, 순서, 복사, 한 장 인쇄, 저장', 
   await until(async () => assert.match(await text(), /지난주 일/));
   // 많아도 한 장에 들어간다
   for (let i = 0; i < 45; i++) await add(`일정 ${i}`, `${11 + (i % 5)}T${10 + (i % 8)}:00`, `${11 + (i % 5)}T${11 + (i % 8)}:00`);
-  await choose(page, '.rp [aria-label^="주차"]', '1월 2주차');
+  await choose(page, '.rp [aria-label^="주차"]', '2027년 2주차');
   await until(async () => assert.match(await text(), /46건/));
   await page.waitForTimeout(300);
   const pdf = (await page.pdf({ preferCSSPageSize: true })).toString('latin1');
   assert.equal(pdf.match(/\/Type\s*\/Page\b/g).length, 1);
   if (shots) await page.pdf({ path: join(shots, 'report.pdf'), preferCSSPageSize: true });
   await page.click('text=일정으로 저장');
-  await page.waitForSelector('.note[open] h1:has-text("1월 2주차")');
+  await page.waitForSelector('.note[open] h1:has-text("2027년 2주차")');
   await until(async () => assert.equal((await call({ cmd: 'load', from: '2027-01-06', to: '2027-01-07' })).events.some((e) => /2주차 주간보고/.test(e.title)), true));
 });
 
@@ -950,6 +952,33 @@ test('구독: 이름이 없으면 먼저 묻고 이어서 요청한다', async (
   await shot('share-addr');
 }, { width: 1360, height: 900 });
 
+test('구독: 연결되지 않으면 아이콘으로 알리고 설명은 툴팁에 둔다', async ({ page, open, peer, share, shot, until }) => {
+  const you = await peer('개발팀 이몽룡 책임연구원');
+  await you.call({ cmd: 'create_event', event: { category_id: 'meet', title: '제품 회의', start: '2027-01-07T10:00', end: '2027-01-07T11:00', location: '', body: '', all_day: false, rrule: null, repeat_until: null, remind: null, private: false } });
+  await you.share({ cmd: 'open', category: 'meet', who: 'all', level: 'title' });
+  await share({ cmd: 'setup', on: true, port: 48999, name: '성춘향' });
+  await share({ cmd: 'request', addr: you.addr });
+  const friend = async (s) => (await s({ cmd: 'state' })).friends[0];
+  await share({ cmd: 'confirm', id: (await friend(share)).id });
+  await you.share({ cmd: 'confirm', id: (await friend(you.share)).id });
+  await until(async () => { await share({ cmd: 'sync' }); assert.equal((await friend(share)).calendars.length, 1); });
+  const f = await friend(share);
+  await share({ cmd: 'subscribe', friend: f.id, calendar: f.calendars[0].id, on: true });
+  await share({ cmd: 'sync' });
+  await open();
+  await page.waitForSelector('.peer', { timeout: 8000 });
+  const height = () => page.locator('.peer').evaluate((e) => e.getBoundingClientRect().height);
+  const before = await height();
+  assert.equal(await page.locator('.noc').count(), 0);
+  you.stop();
+  await page.waitForTimeout(300);
+  await share({ cmd: 'sync' });
+  await page.waitForSelector('.noc', { timeout: 15000 });
+  assert.match(await page.getAttribute('.noc', 'title'), /^연결 안 됨\. .+ 받은 내용입니다$/);
+  assert.equal(await height(), before);
+  await shot('share-offline');
+}, { width: 1360, height: 900 });
+
 test('구독: 온 요청을 화면에서 확인하면 서로 이어진다', async ({ page, open, peer, share, port, shot, until }) => {
   const you = await peer('이몽룡');
   await share({ cmd: 'setup', on: true, port: port + 1000, name: '춘향' });
@@ -1176,7 +1205,7 @@ test('반복을 직접 정하고, 주차와 첫 안내를 보인다', async ({ p
   await open();
   assert.equal(await page.innerText('#title'), '2027년 1월 1주차');
   await shot('welcome');
-  await page.click('[aria-label="1월 3주차 보기"]');
+  await page.click('[aria-label="2027년 3주차 보기"]');
   await page.waitForTimeout(500);
   assert.equal(await page.innerText('#title'), '2027년 1월 3주차');
   await page.keyboard.press('t');

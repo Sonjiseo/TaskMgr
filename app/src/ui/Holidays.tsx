@@ -54,8 +54,9 @@ export function HolidayTab() {
     <div className="hol">
       <div className="fl">
         <label className="chk"><input type="checkbox" className="ck" checked={s.holidays} onChange={(e) => saveSettings({ holidays: e.target.checked })} />달력에 공휴일 표시</label>
-        <label className="chk"><input type="checkbox" className="ck" checked={s.holiday_auto} onChange={(e) => saveSettings({ holiday_auto: e.target.checked })} />임시공휴일 자동으로 받기</label>
-        <div className="w"><span className="sm" role="status">{state}</span>{s.holiday_auto && <button className="btn o" disabled={busy} onClick={() => void check()}>{busy ? '확인하는 중' : '지금 확인'}</button>}</div>
+        <label className="chk"><input type="checkbox" className="ck" checked={s.holiday_auto} onChange={(e) => saveSettings({ holiday_auto: e.target.checked })} />임시공휴일 자동으로 받기
+          {s.holiday_auto && <button className="btn" disabled={busy} title="지금 확인" onClick={(e) => { e.preventDefault(); void check(); }}>{busy ? '확인하는 중' : '지금 확인'}</button>}</label>
+        <span className="sm" role="status">{state}</span>
         {s.holiday_auto && (
           <div><label className="lab" htmlFor="hol-from">먼저 확인할 사내 주소나 파일 (선택)</label>
             <input id="hol-from" className="in" value={from} placeholder="https://… 또는 \\서버\공휴일.csv" autoComplete="off" spellCheck={false} onChange={(e) => setFrom(e.target.value)} onBlur={() => from.trim() !== s.holiday_from && saveSettings({ holiday_from: from.trim() })} /></div>

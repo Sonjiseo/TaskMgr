@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { legible, on, toneVars } from '../lib/color';
-import { addDays, dayOf, parts, WEEKDAYS, weekday, weekName, weekStart } from '../lib/dates';
+import { dayOf, parts, thursday, WEEKDAYS, weekday, weekNo, weekStart } from '../lib/dates';
 import { onAsk, snooze, type Ask } from '../lib/api';
 import { fontCss } from '../lib/fonts';
 import { keyOf } from '../lib/layout';
@@ -29,8 +29,10 @@ const VIEWS: [View, string][] = [['month', '월'], ['week', '주'], ['day', '일
 
 function Title() {
   const view = useApp((s) => s.view), cur = useApp((s) => s.cur), settings = useApp((s) => s.settings);
+  const first = weekStart(cur, settings.first_day), t = parts(thursday(first));
+  if (view === 'week') return <h1 id="title">{t.y}년 {t.m}월 <small>{weekNo(first)}주차</small></h1>;
   const c = parts(cur), a = parts(visibleDays(view, cur, settings)[0]);
-  return <h1 id="title">{view === 'week' ? `${parts(addDays(weekStart(cur, settings.first_day), settings.first_day === 1 ? 3 : 4)).y}년 ${weekName(weekStart(cur, settings.first_day))}` : view === 'day' ? `${c.m}월 ${c.d}일 ${WEEKDAYS[weekday(cur)]}요일` : view === 'month' ? `${c.y}년 ${c.m}월` : `${a.y}년 ${a.m}월`}</h1>;
+  return <h1 id="title">{view === 'day' ? `${c.m}월 ${c.d}일 ${WEEKDAYS[weekday(cur)]}요일` : view === 'month' ? `${c.y}년 ${c.m}월` : `${a.y}년 ${a.m}월`}</h1>;
 }
 
 function toToday() {

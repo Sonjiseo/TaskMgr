@@ -15,6 +15,8 @@ export function ago(at: number | null): string {
   return m < 2 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : `${Math.floor(m / 1440)}일 전`;
 }
 
+const offline = (f: Friend) => `연결 안 됨. ${f.synced_at ? `${ago(f.synced_at)} 받은 내용입니다` : '아직 받은 내용이 없습니다'}`;
+
 /** 왼쪽의 구독 목록 */
 export function Subs() {
   const sharing = useApp((s) => s.sharing);
@@ -30,7 +32,8 @@ export function Subs() {
       {subsOf(sharing).map(({ friend: f, calendar: c, sub }) => (
         <div className="row peer" key={`${f.id}/${c.id}`}>
           <label><input type="checkbox" className="ck" checked={sub.visible} style={css({ '--c': sub.color, '--on': on(sub.color) })} onChange={(e) => void setSub(f, c, { visible: e.target.checked })} />
-            <span>{c.name}<small>{f.name}{f.error && `, 연결 안 됨 (${ago(f.synced_at)} 내용)`}</small></span></label>
+            <span>{c.name}<small>{f.name}</small></span></label>
+          {f.error && <span className="noc" role="img" aria-label={offline(f)} title={offline(f)}><Icon name="off" size={16} /></span>}
           <button className="ib" aria-label={`${f.name}의 ${c.name} 설정`} onClick={open}><Icon name="dots" size={18} /></button>
         </div>
       ))}
@@ -173,16 +176,15 @@ export function ShareTab() {
   const mine = sharing.addr && `${sharing.addr}:${sharing.port}`;
   return (
     <div className="shr">
-      <div><span className="lab">친구에게 보일 내 이름</span><input className="in" aria-label="친구에게 보일 내 이름" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={() => void setup()} /></div>
-      <label className="chk"><input type="checkbox" className="ck" checked={sharing.on} onChange={(e) => { const on = e.target.checked; if (on) named((as) => void setup(true, as)); else void setup(false); }} />친구가 내 PC에 접속하도록 허용</label>
+      <div><span className="lab">친구에게 보일 내 이름</span><div className="me"><input className="in" aria-label="친구에게 보일 내 이름" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={() => void setup()} />
+      <label className="chk"><input type="checkbox" className="ck" checked={sharing.on} onChange={(e) => { const on = e.target.checked; if (on) named((as) => void setup(true, as)); else void setup(false); }} />친구가 내 PC에 접속하도록 허용</label></div></div>
       {sharing.trouble && <p className="err" role="alert">{sharing.trouble}</p>}
       {sharing.on && !sharing.trouble && (
         <>
           <p className="sm">{mine ? '이 주소를 친구에게 알려 주세요. Windows가 물으면 접근을 허용하세요.' : '네트워크에 연결되어 있지 않습니다'}</p>
-          {mine && <div className="w my"><b>{mine}</b><button className="btn o" onClick={() => copy(mine)}>주소 복사</button></div>}
         </>
       )}
-      {sharing.on && <div className="po"><span className="sm">포트</span><input className="in" aria-label="포트" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))} onBlur={() => void setup()} /></div>}
+      {sharing.on && <div className="w my">{mine && !sharing.trouble && <><b>{mine}</b><button className="btn o" onClick={() => copy(mine)}>주소 복사</button><span className="sp" /></>}<span className="sm">포트</span><input className="in" aria-label="포트" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))} onBlur={() => void setup()} /></div>}
 
       <h3>친구</h3>
       <form className="w" onSubmit={(e) => { e.preventDefault(); named((as) => void request(as)); }}>

@@ -72,12 +72,12 @@ export function parseTime(text: string): string | null {
   return h < 24 && min < 60 ? `${pad(h)}:${pad(min)}` : null;
 }
 
-/** `1월 2주차`. 목요일이 들어 있는 달의 몇 번째 주인지로 센다(국제 표준). `first`는 그 주의 첫날이다. */
-export function weekName(first: Day) {
-  const thursday = daysFrom(first, 7).find((d) => weekday(d) === 4)!;
-  const p = parts(thursday);
-  return `${p.m}월 ${Math.ceil(p.d / 7)}주차`;
-}
+/** 그 주의 목요일. 주가 어느 달과 해에 속하는지는 이 날로 정한다(국제 표준). `first`는 그 주의 첫날이다. */
+export const thursday = (first: Day) => daysFrom(first, 7).find((d) => weekday(d) === 4)!;
+/** 그해의 몇 번째 주인지. 첫 목요일이 들어 있는 주가 1주차다. */
+export const weekNo = (first: Day) => Math.floor(diffDays(`${thursday(first).slice(0, 4)}-01-01`, thursday(first)) / 7) + 1;
+/** `2027년 2주차` */
+export const weekName = (first: Day) => `${+thursday(first).slice(0, 4)}년 ${weekNo(first)}주차`;
 /** `1/4~1/10` */
 export const shortRange = (a: Day, b: Day) => [a, b].map((d) => `${parts(d).m}/${parts(d).d}`).join('~');
 export const hoursText = (min: number) => [min >= 60 && `${Math.floor(min / 60)}시간`, (min % 60 || min < 60) && `${min % 60}분`].filter(Boolean).join(' ');
