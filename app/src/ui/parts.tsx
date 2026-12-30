@@ -14,6 +14,7 @@ const PATHS = {
   find: 'M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM16 16l4 4', tick: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM8.500 12l2.500 2.500 4.500-5', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4',
   people: 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1M16 4.500a3.500 3.500 0 0 1 0 6.500M18 14.500a5 5 0 0 1 3 4.500v1',
   note: 'M6 4h12v16H6zM9 9h6M9 13h6', sum: 'M5 20V10M12 20V4M19 20v-7', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z',
+  side: 'M4 5h16v14H4zM9.500 5v14',
   dots: 'M6 12h.01M12 12h.01M18 12h.01', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5', up: 'M6 14l6-6 6 6', down: 'M6 10l6 6 6-6',
 };
 export type IconName = keyof typeof PATHS;
@@ -105,8 +106,8 @@ export function Modal({ open, label, className, onClose, children }: {
   };
   return (
     <dialog ref={ref} aria-label={label} className={className} onCancel={(e) => { e.preventDefault(); onClose(); }}
-      // 크롬은 Esc를 두 번 누르면 cancel 없이 닫는다
-      onClose={() => open && onClose()}
+      // 크롬은 Esc를 두 번 누르면 cancel 없이 닫는다. 이벤트는 늦게 오므로 그사이 다시 열렸으면 닫지 않는다
+      onClose={() => open && !ref.current!.open && onClose()}
       onPointerDown={(e) => (press.current = outside(e))} onClick={(e) => press.current && outside(e) && onClose()}>
       {children}
     </dialog>

@@ -9,7 +9,7 @@ import { repeatName } from '../lib/repeat';
 import { accentOf, paletteOf, themeOf } from '../lib/themes';
 import type { Alert, Scope } from '../lib/types';
 import { moving } from '../motion';
-import { closePop, go, HOUR, hush, jump, newEvent, reveal, say, setCategory, taskEvent, toggleSide, setView, start, undo, useApp, visibleDays, type View, usePalette } from '../state';
+import { closePop, go, HOUR, hush, jump, newEvent, reveal, say, setCategory, taskEvent, toggleFold, toggleSide, setView, start, undo, useApp, visibleDays, type View, usePalette } from '../state';
 import { Calendar } from './Calendar';
 import { cancelDrag, listen } from './drag';
 import { Editor } from './Editor';
@@ -18,10 +18,11 @@ import { Icon, Modal, Seg, useLast } from './parts';
 import { Note } from './Note';
 import { Palette } from './Palette';
 import { Popover } from './Popover';
-import { Peers } from './Share';
+import { Subs } from './Share';
 import { Report } from './Report';
 import { addCategory, Settings } from './Settings';
 import { Tasks } from './Tasks';
+import { useTop, WindowButtons } from './Win';
 
 const VIEWS: [View, string][] = [['month', '월'], ['week', '주'], ['day', '일'], ['list', '목록']];
 
@@ -61,7 +62,7 @@ function Side() {
           <button className="ib" aria-label={`${c.name} 이름과 색 바꾸기`} onClick={() => useApp.setState({ tab: 'cat', picked: c.id })}><Icon name="dots" size={18} /></button>
         </div>
       ))}
-      <Peers />
+      <Subs />
       <button className="row lnk" style={{ marginTop: 18 }} onClick={openReport}><Icon name="sum" size={18} />주간보고</button>
       <button className="row lnk" onClick={() => useApp.setState({ tab: 'bin' })}>
         <Icon name="bin" size={18} />삭제된 일정{trash > 0 && ` ${trash}개`}
@@ -95,7 +96,7 @@ function AskScope() {
 }
 
 const KEYS: [string, [string, string][]][] = [
-  ['달력', [['N', '새 일정'], ['T', '오늘'], ['← →', '이전, 다음'], ['M W D L', '월, 주, 일, 목록'], ['K', '할 일'], ['R', '주간보고'], ['Ctrl K', '검색, 빠른 입력'], ['Ctrl Z', '되돌리기']]],
+  ['달력', [['N', '새 일정'], ['T', '오늘'], ['← →', '이전, 다음'], ['M W D L', '월, 주, 일, 목록'], ['B', '사이드바 접기'], ['K', '할 일'], ['R', '주간보고'], ['Ctrl K', '검색, 빠른 입력'], ['Ctrl Z', '되돌리기']]],
   ['본문', [['Ctrl B I U', '굵게, 기울임, 밑줄'], ['Alt T', '지금 시각'], ['Ctrl V', '캡처 붙여넣기'], ['Ctrl 클릭', '링크 열기'], ['# 빈칸', '제목'], ['- 빈칸', '목록'], ['[ ] 빈칸', '체크리스트'], ['```plantuml', '다이어그램']]],
 ];
 function Help() {
@@ -108,16 +109,9 @@ function Help() {
   );
 }
 
-/** 대화상자가 열려 있으면 바깥은 누를 수 없으므로 그 안에 그린다. */
 function SnackBar() {
-  const snack = useApp((s) => s.snack);
+  const snack = useApp((s) => s.snack), host = useTop();
   const last = useLast(snack);
-  useApp((s) => [s.tab, s.editing, s.asking, s.noting, s.reporting, s.finding, s.help].map(Boolean).join());
-  const [host, setHost] = useState<Element>(document.body);
-  useLayoutEffect(() => {
-    const top = [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body;
-    if (top !== host) setHost(top);
-  });
   return createPortal(
     <div id="snack" role="status" hidden={!snack}>
       {last && (
@@ -154,6 +148,12 @@ function answer(a: Ask) {
   else say(`${a.alert.title}, ${a.alert.text}`, { action: { name: '열기', run: () => openAlert(a.alert) }, also: { name: '5분 뒤 다시', run: () => void snooze(a.alert) } }, 60000);
 }
 
+/** 넓은 창에서는 왼쪽 목록을 접고, 좁은 창에서는 달력 위로 연다. */
+function toggleList() {
+  if (matchMedia('(min-width:901px)').matches) toggleFold();
+  else document.querySelector<HTMLElement>('#list')?.click();
+}
+
 function keys(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     const { pop } = useApp.getState();
@@ -176,7 +176,7 @@ function keys(e: KeyboardEvent) {
   if (e.shiftKey && e.code === 'Slash') return useApp.setState({ help: true });
   // 한글 입력 상태에서도 되도록 글자가 아니라 자판 위치로 본다
   const run: Record<string, () => void> = {
-    KeyN: newEvent, KeyT: toToday, KeyM: () => setView('month'), KeyW: () => setView('week'), KeyD: () => setView('day'), KeyL: () => setView('list'), KeyR: openReport, KeyK: toggleSide,
+    KeyN: newEvent, KeyT: toToday, KeyM: () => setView('month'), KeyW: () => setView('week'), KeyD: () => setView('day'), KeyL: () => setView('list'), KeyR: openReport, KeyK: toggleSide, KeyB: toggleList,
     ArrowLeft: () => go(-1), ArrowRight: () => go(1),
   };
   if (run[e.code]) {
@@ -203,12 +203,13 @@ function useTokens() {
       '--hh': `${HOUR[s.density]}px`, '--ws': `${s.work_start}`, '--we': `${s.work_end}`,
     };
     for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
+    document.documentElement.classList.toggle('small', s.scale === 'small');
   }, [s, dark]);
 }
 
 export function App() {
   const ready = useApp((s) => s.ready), broken = useApp((s) => s.broken), view = useApp((s) => s.view);
-  const tasks = useApp((s) => s.side);
+  const tasks = useApp((s) => s.side), folded = useApp((s) => s.folded);
   // 오늘까지 해야 하는 남은 일
   const late = useApp((s) => s.tasks.filter((t) => !t.done_at && t.due && t.due <= dayOf(s.now)).length);
   const [side, setSide] = useState(false);
@@ -229,19 +230,22 @@ export function App() {
         <h1>일정을 열지 못했습니다</h1><pre>{broken}</pre>
         <p className="sm">데이터는 그대로 있습니다. 계속되면 위 내용을 담당자에게 알려 주세요.</p>
         <button className="btn k" onClick={() => void start()}>다시 시도</button>
+        <WindowButtons />
       </div>
     );
   }
-  if (!ready) return null;
+  if (!ready) return <WindowButtons />;
   return (
     <>
-      <div className={`app${side ? ' os' : ''}${tasks ? ' wt' : ''}`} id="app" onClick={(e) => side && (e.target as Element).closest('#cal,[data-go]') && setSide(false)}>
-        <header className="top">
-          <button className="ib only" aria-label="캘린더 목록 열기" onClick={() => setSide(!side)}><Icon name="menu" /></button>
+      <div className={`app${side ? ' os' : ''}${tasks ? ' wt' : ''}${folded ? ' fd1' : ''}`} id="app" onClick={(e) => side && (e.target as Element).closest('#cal,[data-go]') && setSide(false)}>
+        <header className="top" data-tauri-drag-region="deep">
+          <button className="ib wideonly" aria-label={folded ? '사이드바 펼치기' : '사이드바 접기'} title={`${folded ? '사이드바 펼치기' : '사이드바 접기'} (B)`} aria-expanded={!folded} aria-controls="side" onClick={toggleFold}><Icon name="side" /></button>
+          <button className="ib only" id="list" aria-label="캘린더 목록 열기" onClick={() => setSide(!side)}><Icon name="menu" /></button>
           <Title />
           <button className="ib" aria-label="이전" onClick={() => go(-1)}><Icon name="left" /></button>
           <button className="btn o" onClick={toToday}>오늘</button>
           <button className="ib" aria-label="다음" onClick={() => go(1)}><Icon name="right" /></button>
+          {folded && <button className="btn k wideonly" onClick={newEvent}><Icon name="plus" size={18} />새 일정</button>}
           <span className="sp" />
           <button className="srch" aria-label="검색과 빠른 입력 (Ctrl K)" onClick={find}><Icon name="find" size={18} /><span>검색, 빠른 입력</span><kbd>Ctrl K</kbd></button>
           <Seg label="보기" value={view} options={VIEWS} onPick={(v) => setView(v)} />
@@ -263,6 +267,7 @@ export function App() {
       <Help />
       <SnackBar />
       <Fly />
+      <WindowButtons />
     </>
   );
 }

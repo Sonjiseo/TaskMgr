@@ -247,6 +247,10 @@ pub struct Settings {
     pub shape: Shape,
     pub motion: bool,
     pub density: Density,
+    /// 화면 전체의 크기
+    pub scale: Scale,
+    /// 일정을 눌렀을 때 나오는 미리보기의 크기
+    pub preview: Preview,
     /// 0 일요일, 1 월요일
     pub first_day: u8,
     pub weekend: bool,
@@ -282,6 +286,8 @@ choice!(Design: Minimal, Vivid, Soft, Nord, Rose, Latte, Solar, Contrast);
 choice!(Theme: Auto, Light, Dark);
 choice!(Shape: Soft, Solid, Bar);
 choice!(Density: Normal, Cozy, Tight);
+choice!(Scale: Normal, Small);
+choice!(Preview: Normal, Small, Large);
 
 impl Default for Settings {
     fn default() -> Self {
@@ -292,6 +298,8 @@ impl Default for Settings {
             shape: Shape::Bar,
             motion: true,
             density: Density::Normal,
+            scale: Scale::Normal,
+            preview: Preview::Normal,
             first_day: 1,
             weekend: true,
             work_start: 9,

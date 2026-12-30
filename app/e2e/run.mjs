@@ -52,7 +52,7 @@ async function one({ name, run, view, expected }) {
     if (!r.ok) throw new Error(out);
     return out;
   };
-  /** 공유를 시험할 동료의 앱. 공유 포트는 서버 포트보다 1000 큰 번호를 쓴다 */
+  /** 공유를 시험할 친구의 앱. 공유 포트는 서버 포트보다 1000 큰 번호를 쓴다 */
   const peer = async (name) => {
     const q = ++port, base = `http://127.0.0.1:${q}`;
     peers.push(spawn('src-tauri/target/debug/examples/dev_server', [join(dir, String(q)), String(q)], { stdio: 'ignore' }));
@@ -64,7 +64,8 @@ async function one({ name, run, view, expected }) {
   try {
     await wait(url);
     const call = caller(url);
-    const context = await browser.newContext({ viewport: view, timezoneId: 'Asia/Seoul', locale: 'ko-KR' });
+    const { zoom = 1, ...size } = view;
+    const context = await browser.newContext({ viewport: size, deviceScaleFactor: zoom, timezoneId: 'Asia/Seoul', locale: 'ko-KR' });
     page = await context.newPage();
     page.setDefaultTimeout(4000);
     page.on('pageerror', (e) => errors.push(e.message));
@@ -850,65 +851,201 @@ test('알림: 일정과 설정에서 바꾼다', async ({ page, open, add, call,
   });
 });
 
-test('공유: 요청하고 번호를 비교해 승인하고, 보고, 끝낸다', async ({ page, open, call, peer, share, port, shot, until, drag, center, spot }) => {
+test('구독: 친구를 맺고, 골라서 구독하고, 끝낸다', async ({ page, open, call, peer, share, port, shot, until, drag, center, spot }) => {
   const you = await peer('이몽룡');
   // 서버의 날짜와 화면의 날짜가 다르므로 화면 날짜를 지나지 않은 일정으로 만든다
   const add = (title, h, more = {}) => you.call({ cmd: 'create_event', event: { category_id: 'meet', title, start: `2027-01-07T${h}:00`, end: `2027-01-07T${h + 1}:00`, ...more } });
   await add('제품 회의', 13, { location: '3층' });
   await add('비공개 면담', 15, { private: true });
   await add('개인 일', 16, { category_id: 'base' });
+  await you.share({ cmd: 'open', category: 'meet', who: 'all', level: 'full' });
+  await you.share({ cmd: 'open', category: 'base', who: 'some', level: 'busy' });
   await open();
-  await page.click('[aria-label="동료 추가와 공유 설정"]');
-  await page.fill('[aria-label="동료에게 보일 내 이름"]', '성춘향');
-  await page.fill('[aria-label="동료의 PC 이름이나 IP"]', you.addr);
-  await page.click('text=구독 요청');
-  await page.waitForSelector('.pc .code');
+  await page.click('[aria-label="구독 추가와 친구 관리"]');
+  await page.fill('[aria-label="친구에게 보일 내 이름"]', '성춘향');
+  await page.fill('[aria-label="친구의 PC 이름이나 IP"]', you.addr);
+  await page.click('.shr form button');
+  await page.waitForSelector('.pc.ask .code');
+  const theirs = async () => (await you.share({ cmd: 'state' })).friends[0];
+  const f = await theirs();
+  assert.deepEqual([f.name, f.state, f.asked, f.code], ['성춘향', 'check', true, await page.innerText('.pc .code')]);
   await page.waitForTimeout(300);
-  const viewer = (await you.share({ cmd: 'state' })).viewers[0];
-  assert.deepEqual([viewer.name, viewer.active, viewer.code], ['성춘향', false, await page.innerText('.pc .code')]);
-  await shot('share-wait');
-  await you.share({ cmd: 'allow', id: viewer.id, grants: { meet: 'full', base: 'busy' } });
-  await page.waitForSelector('.pc:has-text("일정 2개")', { timeout: 12000 });
-  // 내 일정도 공유하고, 온 요청을 화면에서 승인한다
-  await page.fill('[aria-label="동료에게 보일 내 이름"]', '춘향');
-  await share({ cmd: 'setup', on: false, port: port + 1000, name: '춘향' });
-  await page.click('text=동료의 구독 요청 받기');
-  await until(async () => assert.equal((await share({ cmd: 'state' })).on, true));
-  const asked = await you.share({ cmd: 'request', addr: `127.0.0.1:${(await share({ cmd: 'state' })).port}` });
-  await page.waitForSelector('.pc.ask', { timeout: 8000 });
-  assert.equal(await page.innerText('.pc.ask .code'), asked.code);
-  assert.ok(await page.locator('.pc.ask >> text=승인').isDisabled());
-  await choose(page, '[aria-label^="회의 공개 범위"]', '제목과 시간');
-  await page.locator('.pc.ask').scrollIntoViewIfNeeded();
-  await shot('share-ask');
-  await page.click('.pc.ask >> text=승인');
-  await until(async () => assert.deepEqual((await share({ cmd: 'state' })).viewers[0].grants, { meet: 'title' }));
-  await page.click('.set [aria-label="닫기"], dialog[open] [aria-label="닫기"]');
+  await shot('share-check');
+  await page.click('text=번호가 같습니다');
+  await page.waitForSelector('.pc:has-text("번호를 확인하면 이어집니다")');
+  await you.share({ cmd: 'confirm', id: f.id });
+  // 모두에게 공개한 것만 보이다가, 권한을 주면 하나 더 나타난다
+  await page.waitForSelector('.cr:has-text("회의")', { timeout: 12000 });
+  assert.equal(await page.locator('.cr').count(), 1);
+  await you.share({ cmd: 'grant', friend: f.id, category: 'base', on: true });
+  await page.waitForSelector('.cr >> nth=1', { timeout: 12000 });
+  await page.click('.cr:has-text("회의") label');
+  await page.waitForSelector('.cr:has-text("회의") .cp');
+  await shot('share-friend');
+  await page.click('dialog[open] [aria-label="닫기"]');
   await page.waitForTimeout(400);
-  // 달력에 읽기 전용으로 보인다
-  assert.deepEqual((await page.locator('#cal .ev.own b').allInnerTexts()).sort(), ['일정 있음', '제품 회의']);
+  // 고른 것만 달력에 읽기 전용으로 보인다
+  await until(async () => assert.deepEqual(await page.locator('#cal .ev.own b').allInnerTexts(), ['제품 회의']));
   await shot('share-cal');
   await drag(await center('#cal .ev.own:has-text("제품 회의")'), await spot('2027-01-06', 11));
   await page.waitForTimeout(300);
-  assert.equal(await page.locator('[data-col="2027-01-07"] .ev.own').count(), 2);
+  assert.equal(await page.locator('[data-col="2027-01-07"] .ev.own').count(), 1);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   await page.click('#cal .ev.own:has-text("제품 회의")');
   await page.waitForSelector('.pop:has-text("이몽룡, 회의")');
   assert.equal(await page.locator('.pop >> text=편집').count(), 0);
-  await shot('share-pop');
   await page.click('.pop >> text=내 일정으로 복사');
   await until(async () => assert.deepEqual((await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).events.map((e) => [e.title, e.location]), [['제품 회의', '3층']]));
   // 숨기고 다시 보인다
   await page.click('.peer label');
   await until(async () => assert.equal(await page.locator('#cal .ev.own').count(), 0));
   await page.click('.peer label');
-  await until(async () => assert.equal(await page.locator('#cal .ev.own').count(), 2));
-  // 상대가 끝내면 사라진다
-  await you.share({ cmd: 'remove_viewer', id: viewer.id });
+  await until(async () => assert.equal(await page.locator('#cal .ev.own').count(), 1));
+  // 내 카테고리는 카테고리 설정에서 공개하고, 일부 공개는 친구를 고른다
+  await page.click('[aria-label="설정"]');
+  await page.click('.nav >> text=카테고리');
+  await page.click('.ls >> text=회의');
+  await page.click('[aria-label="공유"] >> text=일부 공개');
+  await page.click('[aria-label="볼 수 있는 친구"] >> text=이몽룡');
+  await until(async () => { const s = await share({ cmd: 'state' }); assert.deepEqual([s.open, s.friends[0].grants], [{ meet: { who: 'some', level: 'title' } }, ['meet']]); });
+  await shot('share-category');
+  await page.click('dialog[open] [aria-label="닫기"]');
+  // 상대가 끊으면 사라진다
+  await you.share({ cmd: 'remove_friend', id: f.id });
   await share({ cmd: 'sync' });
-  await page.waitForSelector('.peer:has-text("공유가 끝났습니다")', { timeout: 8000 });
-  assert.equal(await page.locator('#cal .ev.own').count(), 0);
+  await until(async () => assert.equal(await page.locator('.peer, #cal .ev.own').count(), 0));
+  assert.equal((await share({ cmd: 'state' })).friends[0].state, 'ended');
+}, { width: 1360, height: 900 });
+
+test('구독: 온 요청을 화면에서 확인하면 서로 이어진다', async ({ page, open, peer, share, port, shot, until }) => {
+  const you = await peer('이몽룡');
+  await share({ cmd: 'setup', on: true, port: port + 1000, name: '춘향' });
+  await open();
+  const asked = await you.share({ cmd: 'request', addr: `127.0.0.1:${port + 1000}` });
+  await page.click('.row.asks:has-text("친구 요청 1개")', { timeout: 9000 });
+  await page.waitForSelector('.pc.ask:has-text("이몽룡 님의 친구 요청")');
+  assert.equal(await page.innerText('.pc.ask .code'), asked.code);
+  await shot('share-ask');
+  await page.click('text=번호가 같습니다');
+  await you.share({ cmd: 'confirm', id: asked.id });
+  await page.waitForSelector('.pc:has-text("구독할 캘린더")', { timeout: 12000 });
+  await until(async () => assert.equal((await you.share({ cmd: 'state' })).friends[0].state, 'on'));
+}, { width: 1360, height: 900 });
+
+test('미리보기 창의 크기를 고른다', async ({ page, open, add, call, shot, until }) => {
+  await add('긴 회의', '06T10:00', '06T11:00', { location: '3층 회의실', body: JSON.stringify({ type: 'doc', content: Array.from({ length: 30 }, (_, i) => ({ type: 'paragraph', content: [{ type: 'text', text: `${i + 1}번째 안건을 논의한다` }] })) }) });
+  const at = {};
+  for (const [name, preview] of [['작게', 'small'], ['보통', 'normal'], ['크게', 'large']]) {
+    await open();
+    await page.click('[aria-label="설정"]');
+    await page.click('.nav >> text=달력');
+    await page.click(`[aria-label="미리보기 창"] >> text=${name}`);
+    await until(async () => assert.equal((await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' })).settings.preview, preview));
+    await page.click('dialog[open] [aria-label="닫기"]');
+    await page.waitForTimeout(400);
+    await page.click('.tb >> text=긴 회의');
+    await page.waitForSelector(`.pop.${preview} .bd`);
+    await page.waitForTimeout(400);
+    at[preview] = await page.locator('.pop').boundingBox();
+    assert.ok(at[preview].y >= 0 && at[preview].y + at[preview].height <= 900);
+    await shot(`pop-${preview}`);
+  }
+  assert.ok(at.small.width < at.normal.width && at.normal.width < at.large.width && at.small.height < at.normal.height && at.normal.height < at.large.height, JSON.stringify(at));
+}, { width: 1360, height: 900 });
+
+/**
+ * 누를 수 있는 것끼리 겹치거나, 창 버튼에 가리거나, 글자가 잘리거나, 글자가 너무 작은 곳을 찾는다.
+ * `zoom`은 화면에 실제로 그려지는 배율이다.
+ */
+const clashes = (page, zoom) => page.evaluate((zoom) => {
+  const top = [...document.querySelectorAll('dialog[open]')].at(-1), root = top ?? document.body, out = [];
+  const pop = document.querySelector('.pop');
+  const seen = (e) => {
+    const r = e.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return null;
+    // 스크롤이나 접힘으로 가려진 부분은 뺀다
+    let [l, t, rr, b] = [Math.max(0, r.left), Math.max(0, r.top), Math.min(innerWidth, r.right), Math.min(innerHeight, r.bottom)];
+    for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (getComputedStyle(p).overflow === 'visible') continue;
+      const q = p.getBoundingClientRect();
+      [l, t, rr, b] = [Math.max(l, q.left), Math.max(t, q.top), Math.min(rr, q.right), Math.min(b, q.bottom)];
+    }
+    return rr - l > 2 && b - t > 2 ? { l, t, r: rr, b } : null;
+  };
+  const name = (e) => `${e.tagName.toLowerCase()}.${e.className?.baseVal ?? e.className}“${(e.getAttribute('aria-label') ?? e.textContent).trim().slice(0, 16)}”`;
+  const win = document.querySelector('.win'), scope = pop && !top ? [pop] : [root];
+  const hits = scope.flatMap((s) => [...s.querySelectorAll('button,input,a,textarea,[role=button]')]).filter((e) => !win?.contains(e) && !e.closest('#cal')).map((e) => [e, seen(e)]).filter(([, r]) => r);
+  const cross = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1.5 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1.5;
+  const drawer = !top && document.querySelector('.app.os');
+  for (let i = 0; i < hits.length; i++) for (let j = i + 1; j < hits.length; j++) {
+    const [[a, x], [b, y]] = [hits[i], hits[j]];
+    if (drawer || a.contains(b) || b.contains(a) || !cross(x, y)) continue;
+    // 스크롤해도 따라오는 줄은 본문 위를 지나간다
+    const stick = (e) => e.closest('.en.act,.bar2,.wh');
+    if (stick(a) !== stick(b)) continue;
+    const side = (e) => e.closest('#side,#tasks,.scrim');
+    if (innerWidth <= 900 && side(a) !== side(b)) continue;
+    out.push(`겹침 ${name(a)} / ${name(b)}`);
+  }
+  if (win && Math.abs(win.getBoundingClientRect().right - innerWidth) > 1) out.push('창 버튼이 오른쪽 끝에 없음');
+  if (win && Math.abs(win.lastElementChild.getBoundingClientRect().right - innerWidth) > 1) out.push('닫기 버튼이 오른쪽 끝에 없음');
+  const buttons = win && [...win.querySelectorAll('button')].map((e) => e.getBoundingClientRect()).map((r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom }));
+  if (win) for (const [e, r] of hits) if (buttons.some((w) => cross(w, r))) out.push(`창 버튼에 가림 ${name(e)}`);
+  for (const e of root.querySelectorAll('*')) {
+    if (win?.contains(e) || e.closest('svg') || ![...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) || !seen(e)) continue;
+    const s = getComputedStyle(e);
+    if (parseFloat(s.fontSize) * zoom < 10.9) out.push(`작은 글자 ${(parseFloat(s.fontSize) * zoom).toFixed(1)} ${name(e)}`);
+    if (e.matches('button,h1,h2,h3,label,span') && s.textOverflow !== 'ellipsis' && !e.closest('#cal') && e.scrollWidth > e.clientWidth + 2 && s.display !== 'inline') out.push(`넘침 ${name(e)}`);
+  }
+  if (document.documentElement.scrollWidth > innerWidth + 1) out.push('가로로 넘침');
+  return [...new Set(out)];
+}, zoom);
+
+for (const [w, h] of [[1360, 860], [1000, 700], [760, 700], [480, 640]]) for (const scale of ['normal', 'small']) {
+  const zoom = scale === 'small' ? 0.88 : 1;
+  test(`겹침 검사: ${w}×${h}, ${scale === 'small' ? '작게' : '보통'}`, async ({ page, open, add, call, shot }) => {
+    const { settings } = await call({ cmd: 'load', from: '2027-01-01', to: '2027-01-02' });
+    await call({ cmd: 'set_settings', settings: { ...settings, scale } });
+    for (const [t, a, b] of [['제품 기획 정기 회의', '06T10:00', '06T11:00'], ['짧은 점검', '06T13:00', '06T13:30'], ['겹친 회의', '06T10:30', '06T12:00']]) await add(t, a, b, { location: '본관 3층 대회의실', body: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '안건을 정리한다. '.repeat(30) }] }] }) });
+    await add('제주 워크숍', '05T00:00', '08T00:00', { all_day: true });
+    await call({ cmd: 'add_task', task: { ...{ category_id: 'todo', minutes: 30 }, title: '보고서 초안 보내기', due: '2027-01-06' } });
+    await page.addInitScript(() => localStorage.setItem('unibody', 'true'));
+    await open();
+    const bad = [];
+    const look = async (where) => { await page.waitForTimeout(450); for (const c of await clashes(page, zoom)) bad.push(`${where}: ${c}`); await shot(`fit-${w}-${scale}-${where}`); };
+    for (const [key, where] of [['w', '주'], ['m', '월'], ['d', '일'], ['l', '목록']]) { await page.keyboard.press(key); await look(where); }
+    await page.keyboard.press('w'); await page.waitForTimeout(400);
+    await page.keyboard.press('k'); await look('할 일'); await page.keyboard.press('k'); await page.waitForTimeout(400);
+    await page.keyboard.press('b'); await look('사이드바'); await page.keyboard.press(w * (1 / zoom) > 900 ? 'b' : 'Escape'); await page.waitForTimeout(400);
+    await page.locator('#cal .tb', { hasText: '짧은 점검' }).click(); await look('미리보기'); await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+    await page.click('[aria-label="설정"]');
+    for (const t of ['디자인', '달력', '공휴일', '알림', '구독', '카테고리', '템플릿', '백업']) { await page.click(`.nav >> text=${t}`); await look(`설정 ${t}`); }
+    await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    await page.keyboard.press('n'); await look('새 일정'); await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    await page.keyboard.press('Control+k'); await look('검색'); await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    await page.locator('#cal .tb', { hasText: '짧은 점검' }).click(); await page.click('.pop >> text=기록'); await page.waitForSelector('.note .ed'); await look('기록');
+    assert.deepEqual(bad, []);
+  }, { width: Math.round(w / zoom), height: Math.round(h / zoom), zoom });
+}
+
+test('사이드바를 접고 편다', async ({ page, open, shot }) => {
+  await open();
+  const cal = () => page.locator('#cal').boundingBox();
+  const a = await cal();
+  await page.click('[aria-label="사이드바 접기"]');
+  await page.waitForTimeout(500);
+  const b = await cal();
+  assert.ok(b.width > a.width + 200 && !(await page.isVisible('#side .mini')), JSON.stringify([a, b]));
+  await shot('fold');
+  await page.click('.top >> text=새 일정');
+  await page.waitForSelector('dialog[open], .pop');
+  await page.keyboard.press('Escape');
+  await open();
+  assert.ok(!(await page.isVisible('#side .mini')), '다시 켜도 접혀 있다');
+  await page.keyboard.press('KeyB');
+  await page.waitForTimeout(500);
+  assert.equal((await cal()).width, a.width);
 }, { width: 1360, height: 900 });
 
 test('본문: 글꼴, 색, 정렬, 링크, 마크다운 원문', async ({ page, open, add, call, shot, until }) => {

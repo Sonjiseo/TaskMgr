@@ -24,33 +24,41 @@ export interface Occurrence extends EventInput {
   date: Day;
   /** 할 일을 달력에 놓은 것이면 원래 할 일. 이때 `id`는 `task:<할 일 ID>`다 */
   task?: Task;
-  /** 동료의 일정이면 그 동료. 보기만 할 수 있다 */
+  /** 구독한 일정이면 그 친구. 보기만 할 수 있다 */
   owner?: string;
   owner_name?: string;
-  /** 동료가 붙인 카테고리 이름 */
+  /** 친구가 붙인 카테고리 이름 */
   category?: string;
 }
 
 export type Level = 'busy' | 'title' | 'full';
-/** 내 일정을 보는 동료 */
-export interface Viewer { id: string; name: string; active: boolean; code: string; addr: string; asked_at: number; seen_at: number | null; grants: Record<string, Level> }
-/** 내가 보는 동료 */
-export interface Source {
-  id: string; name: string; color: string; visible: boolean; addr: string;
-  /** `ended`: 상대가 공유를 끝냄 */
-  state: 'waiting' | 'active' | 'ended';
-  code: string; synced_at: number | null; error: string | null; count: number;
+export type Who = 'none' | 'some' | 'all';
+/** 친구가 나에게 공개한 카테고리 */
+export interface SharedCalendar { id: string; name: string; level: Level; fresh: boolean; sub: { color: string; visible: boolean } | null }
+export interface Friend {
+  id: string; name: string; addr: string; code: string;
+  /** 상대가 먼저 요청했는지 */
+  asked: boolean; asked_at: number;
+  /** `check`: 내가 번호를 확인해야 함, `wait`: 상대가 확인해야 함, `ended`: 상대가 끊음 */
+  state: 'check' | 'wait' | 'on' | 'ended';
+  seen_at: number | null; synced_at: number | null; error: string | null;
+  calendars: SharedCalendar[];
+  /** 일부 공개한 내 카테고리 가운데 이 친구에게 보여주는 것 */
+  grants: string[];
 }
-export interface Sharing { rev: number; on: boolean; port: number; name: string; host: string; addrs: string[]; trouble: string | null; viewers: Viewer[]; sources: Source[] }
+export interface Sharing { rev: number; on: boolean; port: number; name: string; host: string; addrs: string[]; trouble: string | null; friends: Friend[]; open: Record<string, { who: Who; level: Level }> }
 export type ShareCommand =
-  | { cmd: 'state' | 'sync' }
+  | { cmd: 'state' | 'sync' | 'seen' }
   | { cmd: 'events'; from: Day; to: Day }
   | { cmd: 'search'; q: string }
   | { cmd: 'setup'; on: boolean; port: number; name: string }
   | { cmd: 'request'; addr: string }
-  | { cmd: 'allow'; id: string; grants: Record<string, Level> }
-  | { cmd: 'remove_viewer' | 'remove_source'; id: string }
-  | { cmd: 'set_source'; id: string; name: string; color: string; visible: boolean }
+  | { cmd: 'confirm' | 'remove_friend'; id: string }
+  | { cmd: 'rename_friend'; id: string; name: string }
+  | { cmd: 'open'; category: string; who: Who; level: Level }
+  | { cmd: 'grant'; friend: string; category: string; on: boolean }
+  | { cmd: 'subscribe'; friend: string; calendar: string; on: boolean }
+  | { cmd: 'set_sub'; friend: string; calendar: string; color: string; visible: boolean }
   | { cmd: 'copy'; owner: string; id: string; date: Day; category_id: string };
 
 export interface Task {
@@ -101,6 +109,10 @@ export interface Settings {
   shape: 'soft' | 'solid' | 'bar';
   motion: boolean;
   density: 'normal' | 'cozy' | 'tight';
+  /** 화면 전체의 크기 */
+  scale: 'normal' | 'small';
+  /** 일정을 눌렀을 때 나오는 미리보기의 크기 */
+  preview: 'small' | 'normal' | 'large';
   first_day: 0 | 1;
   weekend: boolean;
   work_start: number;

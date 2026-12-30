@@ -83,7 +83,8 @@ function Body() {
     if (!sheet) return;
     // 글자를 줄이면 줄바꿈도 달라지므로 실제로 들어갈 때까지 줄여 본다
     const fit = () => {
-      const inner = sheet.firstElementChild as HTMLElement;
+      const inner = sheet.firstElementChild as HTMLElement | null;
+      if (!inner) return; // 그림을 기다리는 사이 창을 닫았다
       let z = 1;
       for (; z > 0.55; z -= 0.05) {
         inner.style.width = `${PAGE.width / z}px`;

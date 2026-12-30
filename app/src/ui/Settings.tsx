@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { applySystem, call, inApp, openBackupDir, pickBackupDir, testAlert } from '../lib/api';
+import { applySystem, applyScale, call, inApp, openBackupDir, pickBackupDir, testAlert } from '../lib/api';
 import { on, toneVars } from '../lib/color';
 import { clock, dayLabel, dayOf, minutesOf, today } from '../lib/dates';
 import { FONTS } from '../lib/fonts';
@@ -8,11 +8,11 @@ import { paletteOf, THEMES, type Theme } from '../lib/themes';
 import { repeatName } from '../lib/repeat';
 import { BASE_CATEGORY, type Backups, type Category, type Settings as S, type TrashItem } from '../lib/types';
 import { animate, moving } from '../motion';
-import { categoryOf, change, HOUR, purge, refresh, saveSettings, say, setCategory, useApp, usePalette, type Tab } from '../state';
+import { canSee, categoryOf, change, HOUR, purge, refresh, saveSettings, say, setCategory, useApp, usePalette, type Tab } from '../state';
 import { Select } from './fields';
 import { HolidayTab } from './Holidays';
 import { RemindSelect } from './Remind';
-import { ShareTab } from './Share';
+import { OpenTo, ShareTab } from './Share';
 import { Colors, Icon, Modal, Seg, Sure, useLast, useThumb } from './parts';
 import { whenText } from './Popover';
 import { Templates } from './Templates';
@@ -52,6 +52,7 @@ function Env() {
       <div className="fl">
         <div><span>밝기</span><Seg label="밝기" value={s.theme} options={[['auto', '시스템'], ['light', '라이트'], ['dark', '다크']]} onPick={(theme, e) => saveSettings({ theme }, { x: e.clientX, y: e.clientY })} /></div>
         <div><span>강조색</span><Colors own={paletteOf(s, dark).acc} value={s.accent} onPick={(accent) => saveSettings({ accent })} /></div>
+        <div><span>전체 크기</span><Seg label="전체 크기" value={s.scale} options={[['small', '작게'], ['normal', '보통']]} onPick={(scale) => void saveSettings({ scale }).then(() => applyScale(scale))} /></div>
         <div><span>본문 글꼴</span><Select label="본문 글꼴" value={s.font || FONTS[0].id} onPick={(f) => saveSettings({ font: f === FONTS[0].id ? '' : f })} options={FONTS.map((f) => ({ value: f.id, name: f.name, note: f.note }))} /></div>
         <div><span>움직임</span><Seg label="움직임" value={s.motion} options={[[true, '부드럽게'], [false, '최소']]} onPick={(motion) => saveSettings({ motion })} /></div>
       </div>
@@ -91,6 +92,7 @@ function Grid() {
       <div className="fl">
         <div><span>한 주의 시작</span><Seg label="한 주의 시작" value={s.first_day} options={[[1, '월요일'], [0, '일요일']]} onPick={(first_day) => saveSettings({ first_day })} /></div>
         <div><span>주말</span><Seg label="주말" value={s.weekend} options={[[true, '표시'], [false, '숨김']]} onPick={(weekend) => saveSettings({ weekend })} /></div>
+        <div><span>미리보기 창</span><Seg label="미리보기 창" value={s.preview} options={[['small', '작게'], ['normal', '보통'], ['large', '크게']]} onPick={(preview) => saveSettings({ preview })} /></div>
       </div>
       <div>
         <span className="lab">간격</span>
@@ -125,11 +127,11 @@ function Alerts() {
   );
 }
 
-/** 기본 카테고리를 볼 수 있는 동료 수 */
-const useExposed = () => useApp((a) => a.sharing?.viewers.filter((v) => v.active && v.grants[BASE_CATEGORY]).length ?? 0);
+/** 이 카테고리는 못 보지만 기본 카테고리는 보는 친구 수. 지우면 일정이 그 친구에게 보이게 된다 */
+const useExposed = (id: string) => useApp((a) => a.sharing?.friends.filter((f) => canSee(a.sharing!, f, BASE_CATEGORY) && !canSee(a.sharing!, f, id)).length ?? 0);
 
 function CategoryForm({ c, index, count }: { c: Category; index: number; count: number }) {
-  const exposed = useExposed();
+  const exposed = useExposed(c.id);
   const s = useApp((a) => a.settings), palette = usePalette();
   const [name, setName] = useState(c.name);
   const wait = useRef(0);
@@ -151,6 +153,7 @@ function CategoryForm({ c, index, count }: { c: Category; index: number; count: 
           onBlur={() => { flush(); if (!name.trim()) setName(c.name); }} />
       </div>
       <div><span className="lab">색</span><Colors value={c.color} onPick={(color) => setCategory({ ...latest.current, color })} /></div>
+      <OpenTo c={c} />
       <div>
         <span className="lab">목록 순서</span>
         <div className="en">
@@ -167,7 +170,7 @@ function CategoryForm({ c, index, count }: { c: Category; index: number; count: 
       </div>
       {c.id === BASE_CATEGORY
         ? <p className="sm">다른 카테고리를 지우면 그 일정이 여기로 옮겨집니다.</p>
-        : <div>{exposed > 0 && <p className="sm" style={{ marginBottom: 8 }}>지우면 일정이 동료 {exposed}명이 보는 기본 카테고리로 옮겨집니다.</p>}<button className="btn o" onClick={() => { pending.current = null; useApp.setState({ picked: BASE_CATEGORY }); void change({ cmd: 'delete_category', id: c.id }, `‘${c.name}’ 카테고리를 지우고 일정은 기본으로 옮겼습니다`); }}><Icon name="bin" size={18} />카테고리 삭제</button></div>}
+        : <div>{exposed > 0 && <p className="sm" style={{ marginBottom: 8 }}>지우면 일정이 친구 {exposed}명이 보는 기본 카테고리로 옮겨집니다.</p>}<button className="btn o" onClick={() => { pending.current = null; useApp.setState({ picked: BASE_CATEGORY }); void change({ cmd: 'delete_category', id: c.id }, `‘${c.name}’ 카테고리를 지우고 일정은 기본으로 옮겼습니다`); }}><Icon name="bin" size={18} />카테고리 삭제</button></div>}
     </div>
   );
 }
@@ -181,14 +184,14 @@ export async function addCategory() {
 }
 
 function Categories() {
-  const cats = useApp((a) => a.categories), counts = useApp((a) => a.counts), picked = useApp((a) => a.picked);
+  const cats = useApp((a) => a.categories), counts = useApp((a) => a.counts), picked = useApp((a) => a.picked), open = useApp((a) => a.sharing?.open);
   const c = categoryOf(cats, picked);
   return (
     <div className="md">
       <div className="ls">
         {cats.map((k) => (
           <button key={k.id} aria-current={k === c || undefined} onClick={() => useApp.setState({ picked: k.id })}>
-            <i className="dot" style={css({ '--ec': k.color })} /><b>{k.name}</b><small>{counts[k.id] ?? 0}</small>
+            <i className="dot" style={css({ '--ec': k.color })} /><b>{k.name}</b>{open?.[k.id] && <span title="공유 중"><Icon name="people" size={16} /></span>}<small>{counts[k.id] ?? 0}</small>
           </button>
         ))}
         <button className="ad1" onClick={addCategory}><Icon name="plus" size={18} />카테고리 추가</button>
@@ -276,7 +279,7 @@ export function Settings() {
   const tab = useApp((a) => a.tab);
   const last = useLast(tab) ?? 'env';
   const cats = useApp((a) => a.categories.length), tpl = useApp((a) => a.templates.length), bin = useApp((a) => a.trash.length);
-  const asks = useApp((a) => a.sharing?.viewers.filter((v) => !v.active).length ?? 0);
+  const asks = useApp((a) => a.sharing?.friends.filter((f) => f.state === 'check' && f.asked).length ?? 0);
   const nav = useThumb('[aria-current=page]');
   const pane = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -300,7 +303,7 @@ export function Settings() {
           {item('grid', '달력')}
           {item('hol', '공휴일')}
           {item('alert', '알림')}
-          {item('share', '공유', asks || undefined)}
+          {item('share', '구독', asks || undefined)}
           <h3>사용자 설정</h3>
           {item('cat', '카테고리', cats)}
           {item('tpl', '템플릿', tpl)}

@@ -9,6 +9,7 @@ import { blank, categoryOf, closePop, compose, copyShared, createEvent, deleteEv
 import { DateField, Select, TimeField } from './fields';
 import { Icon, useLast } from './parts';
 import { remindName } from './Remind';
+import { unibody } from './Win';
 import { RichView } from './Rich';
 import { TaskForm } from './Tasks';
 
@@ -171,7 +172,7 @@ function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
 }
 
 export function Popover() {
-  const pop = useApp((s) => s.pop);
+  const pop = useApp((s) => s.pop), size = useApp((s) => s.settings.preview);
   const last = useLast(pop);
   const ref = useRef<HTMLDivElement>(null);
   // 누른 것 옆에 놓고, 그쪽에서 열리는 것처럼 보이게 한다
@@ -183,7 +184,7 @@ export function Popover() {
       let x = r.right + 10;
       if (x + w > innerWidth - 12) x = r.left - w - 10;
       if (x < 12) x = Math.max(12, Math.min(innerWidth - w - 12, r.left));
-      const y = Math.max(12, Math.min(innerHeight - h - 12, r.top));
+      const y = Math.max(unibody ? 48 : 12, Math.min(innerHeight - h - 12, r.top));
       const mid = (a: number, b: number, size: number) => `${Math.max(0, Math.min(size, a - b))}px`;
       Object.assign(el.style, { left: `${x}px`, top: `${y}px`, transformOrigin: `${mid((r.left + r.right) / 2, x, w)} ${mid((r.top + r.bottom) / 2, y, h)}` });
     };
@@ -194,7 +195,7 @@ export function Popover() {
     return () => watch.disconnect();
   }, [pop]);
   return (
-    <div className="pop" role="dialog" aria-label="일정" ref={ref} hidden={!pop} inert={!pop}>
+    <div className={`pop${last?.kind === 'show' ? ` ${size}` : ''}`} role="dialog" aria-label="일정" ref={ref} hidden={!pop} inert={!pop}>
       {last && (last.kind === 'show' ? <Show key={last.key} event={last.event} /> : last.kind === 'task' ? <TaskForm key={last.key} task={last.task} /> : last.kind === 'more' ? <More key={last.key} day={last.day} rect={last.rect} /> : <Quick {...last} key={last.key} />)}
     </div>
   );

@@ -24,7 +24,7 @@ use team_calendar::{
     holidays, images,
     remind::{Alert, Reminder},
     share::{self, Share, SharedStore as Shared},
-    Settings, Store,
+    Scale, Settings, Store,
 };
 
 fn with<T>(shared: &Shared, f: impl FnOnce(&mut Store) -> team_calendar::Result<T>) -> Result<T, String> {
@@ -135,10 +135,22 @@ fn show(app: &AppHandle) {
         WebviewWindowBuilder::from_config(app, config).ok()?.build().ok()
     });
     if let Some(w) = w {
+        zoom(&w, settings(app).scale);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
         let _ = fit_screen(&w);
+    }
+}
+
+/// 화면 전체의 크기. 글자와 여백이 같은 비율로 줄어 서로의 자리는 그대로다.
+fn zoom(w: &tauri::WebviewWindow, scale: Scale) {
+    let _ = w.set_zoom(if scale == Scale::Small { 0.88 } else { 1.0 });
+}
+#[tauri::command]
+fn set_scale(app: AppHandle, scale: Scale) {
+    if let Some(w) = app.get_webview_window("main") {
+        zoom(&w, scale);
     }
 }
 
@@ -299,8 +311,8 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show(app);
         }))
-        // 숨긴 상태는 기억하지 않는다
-        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::all() & !StateFlags::VISIBLE).build())
+        // 숨긴 상태는 기억하지 않는다. 제목 표시줄은 앱이 그리므로 예전 버전이 저장한 값도 쓰지 않는다
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::all() & !StateFlags::VISIBLE & !StateFlags::DECORATIONS).build())
         .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -329,7 +341,7 @@ fn main() {
                 out.respond(res.body(body).expect("올바른 응답"));
             });
         })
-        .invoke_handler(tauri::generate_handler![call, share_call, pick_backup_dir, open_backup_dir, save_image, open_link, update_holidays, take_asks, apply_system, snooze, test_alert])
+        .invoke_handler(tauri::generate_handler![call, share_call, pick_backup_dir, open_backup_dir, save_image, open_link, update_holidays, take_asks, apply_system, set_scale, snooze, test_alert])
         .on_window_event(|w, e| {
             // 창을 닫아도 트레이에 남아 알림을 계속한다
             if let WindowEvent::CloseRequested { api, .. } = e {
@@ -351,6 +363,7 @@ fn main() {
         .on_page_load(|view, load| {
             if load.event() == PageLoadEvent::Finished {
                 if let Some(w) = view.get_webview_window("main") {
+                    zoom(&w, settings(w.app_handle()).scale);
                     let _ = fit_screen(&w);
                 }
             }
@@ -367,8 +380,8 @@ fn main() {
             let to = handle.clone();
             let sharing = Share::start(&dir, store.clone(), move |name| {
                 let now = chrono::Local::now().naive_local();
-                let text = "확인 번호를 비교하고 공개할 일정을 고르세요".into();
-                notify(&to, &Alert { id: "share".into(), date: now.date(), title: format!("{name} 님이 일정 구독을 요청했습니다"), text, end: now });
+                let text = "두 화면의 번호가 같은지 확인하세요".into();
+                notify(&to, &Alert { id: "share".into(), date: now.date(), title: format!("{name} 님이 친구를 요청했습니다"), text, end: now });
             });
             app.manage::<Sharing>(Arc::new(sharing.map_err(|e| e.to_string())));
             // 설치한 뒤 처음에만 자동 시작을 켠다. 그 뒤로는 작업 관리자에서 끈 것도 존중한다

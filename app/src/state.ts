@@ -6,7 +6,7 @@ import { holidayOf, NONE } from './lib/holidays';
 import { paletteOf } from './lib/themes';
 import { placed } from './lib/layout';
 import { everyDay } from './lib/repeat';
-import type { Category, Command, Data, EventInput, Occurrence, Scope, Settings, Sharing, Source, Task, Template } from './lib/types';
+import type { Category, Command, Data, EventInput, Occurrence, Scope, Friend, Settings, SharedCalendar, Sharing, Task, Template } from './lib/types';
 import { morph, setMotion, transition } from './motion';
 
 export type View = 'month' | 'week' | 'day' | 'list';
@@ -50,6 +50,8 @@ interface State extends Data {
   help: boolean;
   /** 할 일 목록을 펼쳤는지 */
   side: boolean;
+  /** 왼쪽 목록을 접었는지 */
+  folded: boolean;
   tab: Tab | null;
   /** 설정에서 고른 카테고리 */
   picked: string;
@@ -66,9 +68,9 @@ interface State extends Data {
 const media = matchMedia('(prefers-color-scheme:dark)');
 export const useApp = create<State>(() => ({
   ready: false, broken: null, dark: media.matches, view: innerWidth < 640 ? 'day' : 'week', cur: today(), now: nowWall(),
-  settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18, remind: 10, remind_day: -540, hotkey: '', holidays: true, holiday_auto: true, holiday_from: '', font: '', tray: true, autostart: true },
+  settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', scale: 'normal', preview: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18, remind: 10, remind_day: -540, hotkey: '', holidays: true, holiday_auto: true, holiday_from: '', font: '', tray: true, autostart: true },
   categories: [], counts: {}, events: [], tasks: [], trash: [], templates: [], holidays: NONE,
-  pop: null, editing: null, asking: null, noting: null, reporting: false, finding: false, help: false, side: JSON.parse(localStorage.getItem('tasks') ?? 'null') ?? innerWidth >= 1500, tab: null, picked: 'base', pickedTemplate: null, sharing: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
+  pop: null, editing: null, asking: null, noting: null, reporting: false, finding: false, help: false, folded: localStorage.getItem('folded') === 'true', side: JSON.parse(localStorage.getItem('tasks') ?? 'null') ?? innerWidth >= 1500, tab: null, picked: 'base', pickedTemplate: null, sharing: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
 }));
 const get = useApp.getState;
 const set = useApp.setState;
@@ -95,9 +97,17 @@ export function visibleDays(view: View, cur: Day, s: Settings): Day[] {
   return daysFrom(from, weeks * 7).filter((d) => s.weekend || !isWeekend(d));
 }
 const SRC = 'src:';
-/** 동료의 일정은 카테고리 대신 동료에게 정한 색을 쓴다 */
+/** 구독하고 있는 캘린더 */
+export const subsOf = (s: Sharing | null) => (s?.friends ?? []).flatMap((friend) => friend.calendars.flatMap((calendar) => (calendar.sub ? [{ friend, calendar, sub: calendar.sub }] : [])));
+/** 이 친구가 내 카테고리를 볼 수 있는지 */
+export const canSee = (s: Sharing, f: Friend, category: string) => { const who = s.open[category]?.who; return who === 'all' || (who === 'some' && f.grants.includes(category)); };
+const subscribed = (id: string): Category | undefined => {
+  const found = subsOf(get().sharing).find((s) => `${SRC}${s.friend.id}/${s.calendar.id}` === id);
+  return found && { id, name: found.calendar.name, ...found.sub };
+};
+/** 구독한 일정은 구독마다 정한 색을 쓴다 */
 export const categoryOf = (list: Category[], id: string): Category =>
-  (id.startsWith(SRC) ? get().sharing?.sources.find((s) => s.id === id.slice(SRC.length)) : undefined) ?? list.find((c) => c.id === id) ?? list[0] ?? { id, name: '', color: '#5b6470', visible: true };
+  (id.startsWith(SRC) ? subscribed(id) : undefined) ?? list.find((c) => c.id === id) ?? list[0] ?? { id, name: '', color: '#5b6470', visible: true };
 export const colorOf = (o: Occurrence) => categoryOf(get().categories, o.category_id).color;
 export const catChoices = (list: Category[]) => list.map((c) => ({ value: c.id, name: c.name, color: c.color }));
 
@@ -129,7 +139,7 @@ const fail = (e: unknown) => say(typeof e === 'string' ? e : `문제가 생겼�
 
 export async function start() {
   try {
-    // 동료의 색을 알아야 하므로 먼저 읽는다
+    // 구독의 색을 알아야 하므로 먼저 읽는다
     await readSharing().catch(() => {});
     await load((u) => u());
   } catch (e) {
@@ -269,6 +279,12 @@ export const toggleSide = () => {
   set({ side });
 };
 
+export const toggleFold = () => {
+  const folded = !get().folded;
+  localStorage.setItem('folded', String(folded));
+  set({ folded });
+};
+
 export function updateEvent(event: Occurrence, input: EventInput, message: string) {
   if (event.task) {
     const day = dayOf(input.start);
@@ -378,11 +394,13 @@ export async function shareChange<T = null>(command: Parameters<typeof share>[0]
     fail(e);
   }
 }
-export const setSource = ({ id, name, color, visible }: Source, patch: Partial<Source>) => {
-  morph(() => set((s) => ({ sharing: s.sharing && { ...s.sharing, sources: s.sharing.sources.map((o) => (o.id === id ? { ...o, ...patch } : o)) } })));
-  return shareChange({ cmd: 'set_source', id, name, color, visible, ...patch });
+export const setSub = (f: Friend, c: SharedCalendar, patch: Partial<NonNullable<SharedCalendar['sub']>>) => {
+  const sub = { ...c.sub!, ...patch };
+  const calendars = f.calendars.map((o) => (o.id === c.id ? { ...o, sub } : o));
+  morph(() => set((s) => ({ sharing: s.sharing && { ...s.sharing, friends: s.sharing.friends.map((o) => (o.id === f.id ? { ...o, calendars } : o)) } })));
+  return shareChange({ cmd: 'set_sub', friend: f.id, calendar: c.id, ...sub });
 };
-/** 동료의 일정을 내 일정으로 만든다. 이미지도 함께 옮긴다. */
+/** 구독한 일정을 내 일정으로 만든다. 이미지도 함께 옮긴다. */
 export async function copyShared(o: Occurrence) {
   try {
     await share({ cmd: 'copy', owner: o.owner!, id: o.id, date: o.date, category_id: blank(o.date, 0, 60).category_id });

@@ -34,6 +34,9 @@ export const testAlert = () => invoke<void>('test_alert');
 /** 단축키와 자동 시작을 저장된 설정에 맞추고, 되지 않은 이유를 돌려준다 */
 export const applySystem = () => (inApp ? invoke<string[]>('apply_system') : Promise.resolve([]));
 
+/** 화면 전체의 크기. 브라우저의 확대/축소와 같아서 요소의 배치가 어긋나지 않는다 */
+export const applyScale = (scale: string) => { if (inApp) void invoke('set_scale', { scale }); };
+
 export const pickBackupDir = () => invoke<boolean>('pick_backup_dir');
 export const openBackupDir = () => invoke<void>('open_backup_dir');
 export const inApp = isTauri();

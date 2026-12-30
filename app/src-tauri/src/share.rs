@@ -1,4 +1,6 @@
-//! 동료와 일정을 공유한다. 보기 전용이며, 숨길 내용은 보내는 쪽에서 뺀다.
+//! 친구의 일정을 구독한다. 보기 전용이며, 숨길 내용은 보내는 쪽에서 뺀다.
+//!
+//! 두 사람이 번호를 비교하고 각자 확인하면 친구가 된다. 친구는 서로에게 공개된 카테고리를 보고, 골라서 구독한다.
 //!
 //! 공유에 필요한 것(누구에게 무엇을, 받은 사본)은 `share/`에 따로 둔다. 되돌리기와 백업의 대상이 아니다.
 //! 저장소(`Store`)와 공유 DB의 잠금은 동시에 잡지 않는다.
@@ -39,7 +41,7 @@ use crate::{
 /// 앱과 함께 쓰는 저장소. 열지 못했으면 이유가 들어 있다.
 pub type SharedStore = Arc<Mutex<std::result::Result<Store, String>>>;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const SYNC: Duration = Duration::from_secs(60);
 const SYNC_WAITING: Duration = Duration::from_secs(5);
 const SYNC_MAX: Duration = Duration::from_secs(15 * 60);
@@ -54,19 +56,24 @@ const TELL_EVERY: Duration = Duration::from_secs(20);
 /// 승인하지 않은 요청을 치우는 데 걸리는 시간
 const WAITING_DAYS: i64 = 3;
 const NAME_MAX: usize = 40;
+/// 상대가 보낼 수 있는 카테고리 수
+const MAX_CALENDARS: usize = 100;
 
+/// 구독하는 쪽과 공유하는 쪽이 따로였던 0.4의 표. 규약이 달라 이어 쓸 수 없으므로 친구를 다시 맺는다.
+const OLD: &str = "DROP TABLE IF EXISTS grants; DROP TABLE IF EXISTS viewers; DROP TABLE IF EXISTS sources;";
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS viewers(
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, active INTEGER NOT NULL,
-  code TEXT NOT NULL, addr TEXT NOT NULL, asked_at INTEGER NOT NULL, seen_at INTEGER);
+CREATE TABLE IF NOT EXISTS friends(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, addr TEXT NOT NULL, host TEXT NOT NULL, fingerprint TEXT NOT NULL,
+  token TEXT NOT NULL, their_hash TEXT NOT NULL UNIQUE, code TEXT NOT NULL, asked INTEGER NOT NULL, asked_at INTEGER NOT NULL,
+  ok INTEGER NOT NULL DEFAULT 0, linked INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0,
+  seen_at INTEGER, synced_at INTEGER, error TEXT, tag TEXT, feed TEXT, known TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS open(category TEXT PRIMARY KEY, who TEXT NOT NULL, level TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS grants(
-  viewer TEXT NOT NULL REFERENCES viewers(id) ON DELETE CASCADE, category TEXT NOT NULL, level TEXT NOT NULL,
-  PRIMARY KEY(viewer, category));
-CREATE TABLE IF NOT EXISTS sources(
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, visible INTEGER NOT NULL,
-  addr TEXT NOT NULL, host TEXT NOT NULL, fingerprint TEXT NOT NULL, token TEXT NOT NULL,
-  state TEXT NOT NULL, code TEXT NOT NULL, tag TEXT, synced_at INTEGER, error TEXT, feed TEXT);
+  friend TEXT NOT NULL REFERENCES friends(id) ON DELETE CASCADE, category TEXT NOT NULL, PRIMARY KEY(friend, category));
+CREATE TABLE IF NOT EXISTS subs(
+  friend TEXT NOT NULL REFERENCES friends(id) ON DELETE CASCADE, calendar TEXT NOT NULL, color TEXT NOT NULL, visible INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY(friend, calendar));
 ";
 
 /// 상대가 볼 수 있는 정도. 정하지 않은 카테고리는 보내지 않는다.
@@ -81,16 +88,33 @@ pub enum Level {
     Full,
 }
 
+/// 카테고리를 볼 수 있는 친구
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Who {
+    None,
+    /// 고른 친구만
+    Some,
+    /// 친구 모두
+    All,
+}
+
 pub type Grants = HashMap<String, Level>;
+
+/// 상대에게 보이는 카테고리
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Calendar {
+    pub id: String,
+    pub name: String,
+    pub level: Level,
+}
 
 /// 상대에게 보내는 일정 하나
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sent {
     #[serde(flatten)]
     pub event: Event,
-    /// 시간만 보낼 때는 비어 있다
-    #[serde(default)]
-    pub category: String,
+    pub calendar: String,
     /// 반복 일정에서 빠진 날
     #[serde(default)]
     pub skip: Vec<NaiveDate>,
@@ -99,7 +123,9 @@ pub struct Sent {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Feed {
     pub v: u32,
-    pub name: String,
+    /// 볼 수 있는 카테고리 전부
+    pub calendars: Vec<Calendar>,
+    /// 구독한 카테고리의 일정
     pub events: Vec<Sent>,
 }
 
@@ -121,13 +147,20 @@ pub enum Command {
     Events { from: NaiveDate, to: NaiveDate },
     Search { q: String },
     Setup { on: bool, port: u16, name: String },
-    /// 동료에게 구독을 요청한다
+    /// 친구를 요청한다
     Request { addr: String },
-    /// 요청을 승인하거나 공개 수준을 바꾼다
-    Allow { id: String, grants: Grants },
-    RemoveViewer { id: String },
-    SetSource { id: String, name: String, color: String, visible: bool },
-    RemoveSource { id: String },
+    /// 두 화면의 번호가 같은 것을 확인했다
+    Confirm { id: String },
+    RenameFriend { id: String, name: String },
+    RemoveFriend { id: String },
+    /// 내 카테고리를 누구에게 어디까지 공개할지 정한다
+    Open { category: String, who: Who, level: Level },
+    /// 일부 공개한 카테고리를 이 친구에게 보여줄지 정한다
+    Grant { friend: String, category: String, on: bool },
+    Subscribe { friend: String, calendar: String, on: bool },
+    SetSub { friend: String, calendar: String, color: String, visible: bool },
+    /// 새로 공개된 카테고리를 보았다
+    Seen,
     Sync,
     /// 받은 일정 하나를 내 일정으로 만든다
     Copy { owner: String, id: String, date: NaiveDate, category_id: String },
@@ -151,21 +184,24 @@ fn clean(name: &str) -> String {
 
 /// 두 화면에 나오는 6자리 번호. 가로챈 연결이면 양쪽이 달라진다.
 /// 요청한 쪽이 난수를 먼저 약속(`commit`)한 뒤 공개하므로 번호를 맞추려고 고를 수 없다.
-fn code(fingerprint: &str, token_hash: &str, nonce_a: &str, nonce_b: &str) -> String {
-    let hash = sha([fingerprint, token_hash, nonce_a, nonce_b].join("|").as_bytes());
+fn code(asker: &Pair, fingerprint: &str, nonce_a: &str, nonce_b: &str) -> String {
+    let hash = sha([&asker.fingerprint, &asker.token_hash, &asker.back_hash, fingerprint, nonce_a, nonce_b].join("|").as_bytes());
     format!("{:06}", u64::from_str_radix(&hash[..15], 16).unwrap_or(0) % 1_000_000)
 }
 
-/// 상대에게 보낼 내용. 볼 수 없는 것은 여기서 모두 뺀다.
-pub fn feed(store: &Store, name: &str, grants: &Grants) -> Result<Feed> {
+/// 상대에게 보낼 내용. 볼 수 없는 것은 여기서 모두 뺀다. `want`가 있으면 그 카테고리의 일정만 넣는다.
+pub fn feed(store: &Store, grants: &Grants, want: Option<&HashSet<&str>>) -> Result<Feed> {
     let since = (Local::now().date_naive() - chrono::Duration::days(PAST_DAYS)).to_string();
-    let names: HashMap<_, _> = store.categories()?.into_iter().map(|c| (c.id, c.name)).collect();
+    let calendars: Vec<_> = store.categories()?.into_iter().filter_map(|c| Some(Calendar { level: *grants.get(&c.id)?, id: c.id, name: c.name })).collect();
     let mut events = vec![];
     for mut event in db::events(&store.db, "private = 0 AND (rrule IS NULL AND end > ?1 OR rrule IS NOT NULL AND coalesce(repeat_until, '9') > ?1)", [since])? {
         let Some(level) = grants.get(&event.input.category_id) else { continue };
-        let category = if *level == Level::Busy { String::new() } else { names.get(&event.input.category_id).cloned().unwrap_or_default() };
+        if want.is_some_and(|w| !w.contains(event.input.category_id.as_str())) {
+            continue;
+        }
         let skip = if event.input.rrule.is_some() { db::exdates(&store.db, &event.id)? } else { vec![] };
         let i = event.input;
+        let calendar = i.category_id;
         event = Event {
             // 어느 반복에서 나왔는지, 언제 알리는지는 상대가 알 필요가 없다
             series_id: None,
@@ -182,16 +218,23 @@ pub fn feed(store: &Store, name: &str, grants: &Grants) -> Result<Feed> {
                 ..i
             },
         };
-        events.push(Sent { event, category, skip });
+        events.push(Sent { event, calendar, skip });
     }
     // 내용이 같으면 항상 같은 글자가 되어야 바뀌었는지 알 수 있다
     events.sort_by(|a, b| a.event.id.cmp(&b.event.id));
-    Ok(Feed { v: VERSION, name: name.into(), events })
+    Ok(Feed { v: VERSION, calendars, events })
 }
 
 /// 받은 내용은 믿을 수 없으므로 화면에서 문제가 될 만한 것을 뺀다.
 fn sane(mut feed: Feed) -> Feed {
     let years = NaiveDate::from_ymd_opt(1990, 1, 1).expect("날짜")..NaiveDate::from_ymd_opt(2200, 1, 1).expect("날짜");
+    let id = |s: &str| (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let mut ids = HashSet::new();
+    feed.calendars.retain(|c| id(&c.id) && ids.insert(c.id.clone()));
+    feed.calendars.truncate(MAX_CALENDARS);
+    for c in &mut feed.calendars {
+        c.name = clean(&c.name);
+    }
     feed.events.retain(|s| {
         let i = &s.event.input;
         let freq = |r: &String| ["FREQ=DAILY", "FREQ=WEEKLY", "FREQ=MONTHLY", "FREQ=YEARLY"].iter().any(|f| r.starts_with(f)) && r.len() < 200 && !r.contains("BYHOUR") && !r.contains("BYMINUTE") && !r.contains("BYSECOND");
@@ -199,6 +242,21 @@ fn sane(mut feed: Feed) -> Feed {
     });
     feed.events.truncate(20_000);
     feed
+}
+
+/// 아직 번호를 확인하지 않은 친구
+struct New<'a> {
+    name: &'a str,
+    addr: String,
+    host: String,
+    fingerprint: &'a str,
+    /// 내가 상대에게 접속할 때 쓴다
+    token: &'a str,
+    /// 상대가 나에게 접속할 때 쓰는 토큰의 해시
+    their_hash: &'a str,
+    code: &'a str,
+    /// 상대가 먼저 요청했는지
+    asked: bool,
 }
 
 /// 공유 DB와 메모리에 올려 둔 사본
@@ -215,9 +273,12 @@ impl Book {
         db.pragma_update(None, "foreign_keys", true)?;
         // 다른 사람의 일정이 지운 뒤에도 파일에 남지 않게 한다
         db.pragma_update(None, "secure_delete", true)?;
+        if db.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'viewers'", [], |r| r.get::<_, i64>(0))? > 0 {
+            db.execute_batch(OLD)?;
+        }
         db.execute_batch(SCHEMA)?;
         let feeds = db
-            .prepare("SELECT id, feed FROM sources WHERE feed IS NOT NULL")?
+            .prepare("SELECT id, feed FROM friends WHERE feed IS NOT NULL")?
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .filter_map(|r| r.ok().and_then(|(id, f)| Some((id, Arc::new(serde_json::from_str(&f).ok()?)))))
             .collect();
@@ -239,61 +300,108 @@ impl Book {
     fn name(&self) -> String {
         self.meta("name").unwrap_or_default()
     }
-    fn grants(&self, viewer: &str) -> Result<Grants> {
-        let mut st = self.db.prepare_cached("SELECT category, level FROM grants WHERE viewer = ?1")?;
-        let rows = st.query_map([viewer], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    /// 이 친구가 볼 수 있는 내 카테고리
+    fn grants(&self, friend: &str) -> Result<Grants> {
+        let mut st = self.db.prepare_cached("SELECT category, level FROM open o WHERE who = 'all' OR who = 'some' AND EXISTS (SELECT 1 FROM grants g WHERE g.friend = ?1 AND g.category = o.category)")?;
+        let rows = st.query_map([friend], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows.into_iter().filter_map(|(c, l)| Some((c, serde_json::from_value(json!(l)).ok()?))).collect())
     }
-    /// 토큰의 주인. (ID, 승인했는지)
-    fn viewer(&self, token: &str) -> Option<(String, bool)> {
+    /// 토큰의 주인. (ID, 내가 번호를 확인했는지, 이미 이어졌는지)
+    fn friend(&self, token: &str) -> Option<(String, bool, bool)> {
         self.db
-            .query_row("SELECT id, active FROM viewers WHERE token_hash = ?1", [sha(token.as_bytes())], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row("SELECT id, ok, linked FROM friends WHERE their_hash = ?1 AND ended = 0", [sha(token.as_bytes())], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()
             .ok()
             .flatten()
     }
-    fn viewers(&self) -> Result<Vec<Value>> {
-        let mut st = self.db.prepare_cached("SELECT id, name, active, code, addr, asked_at, seen_at FROM viewers ORDER BY active, name, rowid")?;
+    /// 받은 내용을 남긴다. `tag`가 없으면 다음에 전체를 다시 받는다. 그사이 지운 친구면 `false`
+    fn keep(&mut self, id: &str, feed: Feed, tag: Option<&str>) -> Result<bool> {
+        let whole = serde_json::to_string(&feed)?;
+        let there = self.db.execute("UPDATE friends SET feed = ?2, tag = ?3 WHERE id = ?1", params![id, whole, tag])? > 0;
+        if there {
+            self.feeds.insert(id.into(), Arc::new(feed));
+        }
+        Ok(there)
+    }
+    /// 지운 친구의 사본을 메모리에서도 지운다
+    fn forget_gone(&mut self) -> Result<()> {
+        let left = self.list("SELECT id FROM friends WHERE feed IS NOT NULL AND ?1 = ''", "")?;
+        self.feeds.retain(|id, _| left.contains(id));
+        Ok(())
+    }
+    fn add(&self, f: &New) -> Result<String> {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        self.db.execute(
+            "INSERT INTO friends(id, name, addr, host, fingerprint, token, their_hash, code, asked, asked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![id, clean(f.name), f.addr, f.host, f.fingerprint, f.token, f.their_hash, f.code, f.asked, now()],
+        )?;
+        Ok(id)
+    }
+    fn list(&self, sql: &str, id: &str) -> Result<Vec<String>> {
+        Ok(self.db.prepare_cached(sql)?.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+    fn friends(&self) -> Result<Vec<Value>> {
+        let mut st = self.db.prepare_cached(
+            "SELECT id, name, addr, code, asked, asked_at, ok, linked, ended, seen_at, synced_at, error, known FROM friends ORDER BY ok, ended, name, rowid",
+        )?;
         let mut rows = st
             .query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, json!({
-                    "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "active": r.get::<_, bool>(2)?, "code": r.get::<_, String>(3)?,
-                    "addr": r.get::<_, String>(4)?, "asked_at": r.get::<_, i64>(5)?, "seen_at": r.get::<_, Option<i64>>(6)?,
+                let state = if r.get(8)? { "ended" } else if !r.get::<_, bool>(6)? { "check" } else if r.get(7)? { "on" } else { "wait" };
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(12)?, json!({
+                    "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "addr": r.get::<_, String>(2)?, "code": r.get::<_, String>(3)?,
+                    "asked": r.get::<_, bool>(4)?, "asked_at": r.get::<_, i64>(5)?, "state": state, "seen_at": r.get::<_, Option<i64>>(9)?,
+                    "synced_at": r.get::<_, Option<i64>>(10)?, "error": r.get::<_, Option<String>>(11)?,
                 })))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (id, v) in &mut rows {
-            v["grants"] = json!(self.grants(id)?);
+        for (id, known, f) in &mut rows {
+            let known: Vec<String> = serde_json::from_str(known).unwrap_or_default();
+            let subs = self.subs(id)?;
+            let calendars: Vec<_> = self.feeds.get(id).map_or(&[][..], |f| &f.calendars).iter().map(|c| {
+                let sub = subs.get(&c.id).map(|(color, visible)| json!({ "color": color, "visible": visible }));
+                json!({ "id": c.id, "name": c.name, "level": c.level, "fresh": sub.is_none() && !known.contains(&c.id), "sub": sub })
+            }).collect();
+            f["calendars"] = json!(calendars);
+            f["grants"] = json!(self.list("SELECT category FROM grants WHERE friend = ?1", id)?);
         }
-        Ok(rows.into_iter().map(|(_, v)| v).collect())
+        Ok(rows.into_iter().map(|(_, _, f)| f).collect())
     }
-    fn sources(&self) -> Result<Vec<Value>> {
-        let mut st = self.db.prepare_cached("SELECT id, name, color, visible, addr, state, code, synced_at, error FROM sources ORDER BY name, rowid")?;
-        let rows = st.query_map([], |r| {
-            let id: String = r.get(0)?;
-            let count = self.feeds.get(&id).map_or(0, |f| f.events.len());
-            Ok(json!({
-                "id": id, "name": r.get::<_, String>(1)?, "color": r.get::<_, String>(2)?, "visible": r.get::<_, bool>(3)?, "addr": r.get::<_, String>(4)?,
-                "state": r.get::<_, String>(5)?, "code": r.get::<_, String>(6)?, "synced_at": r.get::<_, Option<i64>>(7)?, "error": r.get::<_, Option<String>>(8)?, "count": count,
-            }))
-        })?;
+    /// 내가 카테고리마다 정한 공개 범위
+    fn open_to(&self) -> Result<HashMap<String, Value>> {
+        let mut st = self.db.prepare_cached("SELECT category, who, level FROM open")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, json!({ "who": r.get::<_, String>(1)?, "level": r.get::<_, String>(2)? }))))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
-    fn names(&self) -> Result<Vec<(String, String)>> {
-        let mut st = self.db.prepare_cached("SELECT id, name FROM sources WHERE visible = 1 ORDER BY rowid")?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-        Ok(rows)
+    /// 구독한 카테고리의 색과 표시 여부
+    fn subs(&self, friend: &str) -> Result<HashMap<String, (String, bool)>> {
+        let mut st = self.db.prepare_cached("SELECT calendar, color, visible FROM subs WHERE friend = ?1")?;
+        let rows = st.query_map([friend], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    /// 화면에 보일 구독 일정과, 그 주인의 ID와 이름, 카테고리 이름
+    fn shown(&self) -> Result<Vec<(&Sent, String, String, String)>> {
+        let names = self
+            .db
+            .prepare_cached("SELECT id, name FROM friends ORDER BY rowid")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+        let mut out = vec![];
+        for (id, name) in names {
+            let Some(feed) = self.feeds.get(&id) else { continue };
+            let subs = self.subs(&id)?;
+            let calendars: HashMap<_, _> = feed.calendars.iter().filter(|c| subs.get(&c.id).is_some_and(|s| s.1)).map(|c| (&c.id, &c.name)).collect();
+            out.extend(feed.events.iter().filter_map(|s| Some((s, id.clone(), name.clone(), calendars.get(&s.calendar)?.to_string()))));
+        }
+        Ok(out)
     }
     fn events(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<Seen>> {
         let (from, to) = (from.and_time(Default::default()), to.and_time(Default::default()));
         let mut out = vec![];
-        for (owner, owner_name) in self.names()? {
-            for s in self.feeds.get(&owner).into_iter().flat_map(|f| &f.events) {
-                // 읽을 수 없는 반복 규칙 하나 때문에 나머지까지 보이지 않으면 안 된다
-                for at in repeat::starts(&s.event, from, to).unwrap_or_default() {
-                    if !s.skip.contains(&at.date()) {
-                        out.push(seen(s, occurrence(&s.event, at.date()), &owner, &owner_name));
-                    }
+        for (s, owner, owner_name, category) in self.shown()? {
+            // 읽을 수 없는 반복 규칙 하나 때문에 나머지까지 보이지 않으면 안 된다
+            for at in repeat::starts(&s.event, from, to).unwrap_or_default() {
+                if !s.skip.contains(&at.date()) {
+                    out.push(seen(s, occurrence(&s.event, at.date()), &owner, &owner_name, &category));
                 }
             }
         }
@@ -301,23 +409,20 @@ impl Book {
     }
 }
 
-fn seen(s: &Sent, mut item: Occurrence, owner: &str, owner_name: &str) -> Seen {
+fn seen(s: &Sent, mut item: Occurrence, owner: &str, owner_name: &str, category: &str) -> Seen {
     if item.input.title.is_empty() {
         item.input.title = "일정 있음".into();
     }
-    item.input.category_id = format!("src:{owner}");
+    item.input.category_id = format!("src:{owner}/{}", s.calendar);
     // 주인이 다르면 ID가 같아도 다른 일정이다
     item.id = format!("{owner}/{}", s.event.id);
-    Seen { item, owner: owner.into(), owner_name: owner_name.into(), category: s.category.clone() }
+    Seen { item, owner: owner.into(), owner_name: owner_name.into(), category: category.into() }
 }
 
 /// 첫 요청과 공개 사이의 연결
 struct Pairing {
     ip: IpAddr,
-    port: u16,
-    name: String,
-    token_hash: String,
-    commit: String,
+    asker: Pair,
     nonce_b: String,
     at: Instant,
 }
@@ -353,7 +458,7 @@ pub fn image_dir(dir: &Path) -> PathBuf {
 }
 
 impl Share {
-    /// `on_request`: 동료가 구독을 요청했을 때 이름과 함께 부른다
+    /// `on_request`: 누가 친구를 요청했을 때 이름과 함께 부른다
     pub fn start(dir: &Path, store: SharedStore, on_request: impl Fn(String) + Send + Sync + 'static) -> Result<Self> {
         let home = dir.join("share");
         let inner = Arc::new(Inner {
@@ -398,10 +503,10 @@ impl Share {
         match open() {
             Ok(server) => {
                 let app = Router::new()
-                    .route("/v1/pair", post(pair))
-                    .route("/v1/reveal", post(reveal))
-                    .route("/v1/feed", get(send_feed))
-                    .route("/v1/assets/{hash}", get(send_image))
+                    .route("/v2/pair", post(pair))
+                    .route("/v2/reveal", post(reveal))
+                    .route("/v2/feed", get(send_feed))
+                    .route("/v2/assets/{hash}", get(send_image))
                     .layer(DefaultBodyLimit::max(8 * 1024))
                     .with_state(self.inner.clone());
                 self.rt.spawn(server.serve(app.into_make_service_with_connect_info::<SocketAddr>()));
@@ -425,14 +530,14 @@ impl Share {
                 let b = lock(&i.book);
                 json!({
                     "rev": i.rev.load(Ordering::Relaxed), "on": b.on(), "port": b.port(), "name": b.name(), "host": host(),
-                    "addrs": addrs(), "trouble": *lock(&i.trouble), "viewers": b.viewers().map_err(text)?, "sources": b.sources().map_err(text)?,
+                    "addrs": addrs(), "trouble": *lock(&i.trouble), "friends": b.friends().map_err(text)?, "open": b.open_to().map_err(text)?,
                 })
             }
             Command::Events { from, to } => json!(lock(&i.book).events(from, to).map_err(text)?),
             Command::Search { q } => json!(i.search(&q).map_err(text)?),
             Command::Setup { on, port, name } => {
                 if on && name.trim().is_empty() {
-                    return Err("동료에게 보일 이름을 입력하세요".into());
+                    return Err("친구에게 보일 이름을 입력하세요".into());
                 }
                 if port < 1024 {
                     return Err("포트는 1024부터 65535 사이여야 합니다".into());
@@ -452,7 +557,7 @@ impl Share {
             }
             Command::Request { addr } => {
                 if lock(&i.book).name().is_empty() {
-                    return Err("동료에게 보일 내 이름을 먼저 입력하세요".into());
+                    return Err("친구에게 보일 내 이름을 먼저 입력하세요".into());
                 }
                 let (send, wait) = std::sync::mpsc::channel();
                 let inner = i.clone();
@@ -462,42 +567,74 @@ impl Share {
                 i.wake.notify_one();
                 out
             }
-            Command::Allow { id, grants } => {
+            Command::Confirm { id } => {
                 let mut b = lock(&i.book);
                 let done = (|| -> Result<()> {
                     let tx = b.db.transaction()?;
-                    if tx.execute("UPDATE viewers SET active = 1 WHERE id = ?1", [&id])? == 0 {
+                    if tx.execute("UPDATE friends SET ok = 1 WHERE id = ?1 AND ended = 0", [&id])? == 0 {
                         return Err(Error::invalid("없어진 요청입니다"));
                     }
-                    tx.execute("DELETE FROM grants WHERE viewer = ?1", [&id])?;
-                    for (category, level) in &grants {
-                        tx.execute("INSERT INTO grants VALUES (?1, ?2, ?3)", params![id, category, json!(level).as_str()])?;
-                    }
+                    // 같은 PC와 다시 맺으면 예전 것을 대신한다
+                    tx.execute("DELETE FROM friends WHERE id <> ?1 AND fingerprint = (SELECT fingerprint FROM friends WHERE id = ?1)", [&id])?;
                     Ok(tx.commit()?)
                 })();
                 done.map_err(text)?;
+                b.forget_gone().map_err(text)?;
+                drop(b);
                 i.bump();
+                i.wake.notify_one();
                 Value::Null
             }
-            Command::RemoveViewer { id } => {
-                lock(&i.book).db.execute("DELETE FROM viewers WHERE id = ?1", [&id]).map_err(text)?;
-                i.bump();
+            Command::RenameFriend { id, name } => i.edit("UPDATE friends SET name = ?2 WHERE id = ?1", params![id, clean(&name)])?,
+            Command::RemoveFriend { id } => {
+                i.edit("DELETE FROM friends WHERE id = ?1", [&id])?;
+                lock(&i.book).forget_gone().map_err(text)?;
+                i.sweep_images();
                 Value::Null
             }
-            Command::SetSource { id, name, color, visible } => {
-                crate::Category { id: id.clone(), name: name.clone(), color: color.clone(), visible }.check().map_err(text)?;
-                lock(&i.book).db.execute("UPDATE sources SET name = ?2, color = ?3, visible = ?4 WHERE id = ?1", params![id, clean(&name), color, visible]).map_err(text)?;
-                i.bump();
-                Value::Null
+            Command::Open { category, who: Who::None, .. } => {
+                i.edit("DELETE FROM open WHERE category = ?1", [&category])?;
+                i.edit("DELETE FROM grants WHERE category = ?1", [&category])?
             }
-            Command::RemoveSource { id } => {
-                {
-                    let mut b = lock(&i.book);
-                    b.db.execute("DELETE FROM sources WHERE id = ?1", [&id]).map_err(text)?;
-                    b.feeds.remove(&id);
+            Command::Open { category, who, level } => i.edit(
+                "INSERT INTO open VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET who = ?2, level = ?3",
+                params![category, json!(who).as_str(), json!(level).as_str()],
+            )?,
+            Command::Grant { friend, category, on: true } => i.edit("INSERT OR IGNORE INTO grants VALUES (?1, ?2)", [&friend, &category])?,
+            Command::Grant { friend, category, on: false } => i.edit("DELETE FROM grants WHERE friend = ?1 AND category = ?2", [&friend, &category])?,
+            Command::Subscribe { friend, calendar, on } => {
+                let mut b = lock(&i.book);
+                if on {
+                    if !b.feeds.get(&friend).is_some_and(|f| f.calendars.iter().any(|c| c.id == calendar)) {
+                        return Err("더 이상 공개되지 않는 캘린더입니다".into());
+                    }
+                    let n = b.db.query_row("SELECT count(*) FROM subs", [], |r| r.get::<_, i64>(0)).map_err(text)? as usize;
+                    b.db.execute("INSERT OR IGNORE INTO subs(friend, calendar, color) VALUES (?1, ?2, ?3)", [&friend, &calendar, COLORS[n % COLORS.len()]]).map_err(text)?;
+                } else {
+                    b.db.execute("DELETE FROM subs WHERE friend = ?1 AND calendar = ?2", [&friend, &calendar]).map_err(text)?;
+                    // 상대가 꺼져 있어도 받은 사본은 바로 지운다
+                    if let Some(f) = b.feeds.get(&friend) {
+                        let mut left = (**f).clone();
+                        left.events.retain(|s| s.calendar != calendar);
+                        b.keep(&friend, left, None).map_err(text)?;
+                    }
                 }
+                drop(b);
                 i.sweep_images();
                 i.bump();
+                i.wake.notify_one();
+                Value::Null
+            }
+            Command::SetSub { friend, calendar, color, visible } => {
+                crate::Category { id: calendar.clone(), name: "구독".into(), color: color.clone(), visible }.check().map_err(text)?;
+                i.edit("UPDATE subs SET color = ?3, visible = ?4 WHERE friend = ?1 AND calendar = ?2", params![friend, calendar, color, visible])?
+            }
+            Command::Seen => {
+                let b = lock(&i.book);
+                for (id, f) in &b.feeds {
+                    let known: Vec<_> = f.calendars.iter().map(|c| &c.id).collect();
+                    b.db.execute("UPDATE friends SET known = ?2 WHERE id = ?1", params![id, json!(known).to_string()]).map_err(text)?;
+                }
                 Value::Null
             }
             Command::Sync => {
@@ -508,8 +645,8 @@ impl Share {
                 let input = {
                     let b = lock(&i.book);
                     let found = b.feeds.get(&owner).and_then(|f| f.events.iter().find(|s| format!("{owner}/{}", s.event.id) == id));
-                    let found = found.ok_or("일정을 찾을 수 없습니다. 동료가 바꾸거나 지웠습니다")?;
-                    let mut input = seen(found, occurrence(&found.event, date), &owner, "").item.input;
+                    let found = found.ok_or("일정을 찾을 수 없습니다. 친구가 바꾸거나 지웠습니다")?;
+                    let mut input = seen(found, occurrence(&found.event, date), &owner, "", "").item.input;
                     input.category_id = category_id;
                     input.rrule = None;
                     input.repeat_until = None;
@@ -528,7 +665,7 @@ impl Share {
 fn host() -> String {
     gethostname::gethostname().to_string_lossy().into_owned()
 }
-/// 동료에게 알려 줄 이 PC의 주소
+/// 친구에게 알려 줄 이 PC의 주소
 fn addrs() -> Vec<String> {
     let mut all: Vec<_> = local_ip_address::list_afinet_netifas()
         .unwrap_or_default()
@@ -550,8 +687,14 @@ fn addrs() -> Vec<String> {
 #[derive(Serialize, Deserialize)]
 struct Pair {
     name: String,
+    host: String,
     port: u16,
+    /// 요청한 PC의 인증서 지문. 상대가 이쪽으로 접속할 때 확인한다
+    fingerprint: String,
+    /// 요청한 쪽이 상대에게 접속할 때 쓸 토큰의 해시
     token_hash: String,
+    /// 상대가 이쪽으로 접속할 때 쓸 토큰의 해시
+    back_hash: String,
     commit: String,
 }
 #[derive(Serialize, Deserialize)]
@@ -563,6 +706,7 @@ struct Paired {
 struct Reveal {
     id: String,
     nonce: String,
+    back: String,
 }
 #[derive(Serialize, Deserialize)]
 struct Hello {
@@ -572,7 +716,7 @@ struct Hello {
 
 const COLORS: [&str; 6] = ["#0e7490", "#b45309", "#7c3aed", "#be185d", "#4d7c0f", "#1d4ed8"];
 
-/// 동기화할 상대
+/// 동기화할 친구
 struct Target {
     id: String,
     addr: String,
@@ -580,12 +724,17 @@ struct Target {
     fingerprint: String,
     token: String,
     tag: String,
+    /// 상대가 아직 번호를 확인하지 않았다
     waiting: bool,
+    /// 구독한 카테고리
+    want: String,
 }
 
+const OTHER: &str = "두 PC의 앱 버전이 다릅니다. 모두 새 버전으로 바꾸세요";
 fn status(s: u16) -> Out<()> {
     match s {
         200 => Ok(()),
+        404 => Err(OTHER.into()),
         429 => Err(Fail::Busy.text().into()),
         _ => Err(Fail::Protocol.text().into()),
     }
@@ -595,49 +744,57 @@ impl Inner {
     fn bump(&self) {
         self.rev.fetch_add(1, Ordering::Relaxed);
     }
+    fn edit(&self, sql: &str, with: impl rusqlite::Params) -> Out<Value> {
+        lock(&self.book).db.execute(sql, with).map_err(text)?;
+        self.bump();
+        Ok(Value::Null)
+    }
 
     async fn request(&self, addr: &str) -> Out<Value> {
         let say = |f: Fail| f.text().to_string();
         let to = net::resolve(addr).await.map_err(say)?;
-        let (token, nonce) = (secret(), secret());
-        let (name, port) = { let b = lock(&self.book); (b.name(), if b.on() { b.port() } else { 0 }) };
-        let token_hash = sha(token.as_bytes());
+        let (token, back, nonce) = (secret(), secret(), secret());
+        // 요청 받기를 꺼 두었어도 나중에 켜면 이어지도록 포트를 알려 둔다
+        let (name, port) = { let b = lock(&self.book); (b.name(), b.port()) };
+        let me = Pair {
+            name, port, host: host(), fingerprint: self.id.fingerprint(),
+            token_hash: sha(token.as_bytes()), back_hash: sha(back.as_bytes()), commit: sha(nonce.as_bytes()),
+        };
         let ask = |path, json, pinned| Ask { path, json: Some(json), token: None, pinned, max: 8 * 1024 };
-        let first = serde_json::to_vec(&Pair { name, port, token_hash: token_hash.clone(), commit: sha(nonce.as_bytes()) }).map_err(text)?;
-        let res = net::send(to, ask("/v1/pair", first, None)).await.map_err(say)?;
-        status(res.status)?;
+        let res = net::send(to, ask("/v2/pair", serde_json::to_vec(&me).map_err(text)?, None)).await.map_err(say)?;
         let fingerprint = res.fingerprint;
-        if fingerprint == self.id.fingerprint() {
-            return Err("이 PC의 주소입니다. 동료의 IP나 PC 이름을 입력하세요".into());
+        if fingerprint == me.fingerprint {
+            return Err("이 PC의 주소입니다. 친구의 IP나 PC 이름을 입력하세요".into());
         }
-        if lock(&self.book).db.query_row("SELECT count(*) FROM sources WHERE fingerprint = ?1 AND state <> 'ended'", [&fingerprint], |r| r.get::<_, i64>(0)).map_err(text)? > 0 {
-            return Err("이미 추가한 동료입니다".into());
+        status(res.status)?;
+        let known = lock(&self.book)
+            .db
+            .query_row("SELECT ok FROM friends WHERE fingerprint = ?1 AND ended = 0 ORDER BY ok DESC", [&fingerprint], |r| r.get::<_, bool>(0))
+            .optional()
+            .map_err(text)?;
+        if let Some(ok) = known {
+            return Err(if ok { "이미 추가한 친구입니다" } else { "이미 요청이 있습니다. 아래에서 번호를 확인하세요" }.into());
         }
         let paired: Paired = serde_json::from_slice(&res.body).map_err(|_| say(Fail::Protocol))?;
-        let code = code(&fingerprint, &token_hash, &nonce, &paired.nonce);
-        let second = serde_json::to_vec(&Reveal { id: paired.id, nonce }).map_err(text)?;
-        let res = net::send(to, ask("/v1/reveal", second, Some(&fingerprint))).await.map_err(say)?;
+        let code = code(&me, &fingerprint, &nonce, &paired.nonce);
+        let second = serde_json::to_vec(&Reveal { id: paired.id, nonce, back }).map_err(text)?;
+        let res = net::send(to, ask("/v2/reveal", second, Some(&fingerprint))).await.map_err(say)?;
         status(res.status)?;
         let hello: Hello = serde_json::from_slice(&res.body).map_err(|_| say(Fail::Protocol))?;
-
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        let b = lock(&self.book);
-        // 공유가 끝난 동료를 다시 추가하면 예전 줄을 대신한다
-        b.db.execute("DELETE FROM sources WHERE fingerprint = ?1", [&fingerprint]).map_err(text)?;
-        let n = b.db.query_row("SELECT count(*) FROM sources", [], |r| r.get::<_, i64>(0)).map_err(text)?;
-        b.db.execute(
-            "INSERT INTO sources(id, name, color, visible, addr, host, fingerprint, token, state, code) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, 'waiting', ?8)",
-            params![id, clean(&hello.name), COLORS[n as usize % COLORS.len()], to.to_string(), format!("{}:{}", hello.host.trim(), to.port()), fingerprint, token, code],
-        )
-        .map_err(text)?;
+        let id = lock(&self.book)
+            .add(&New { name: &hello.name, addr: to.to_string(), host: format!("{}:{}", hello.host.trim(), to.port()), fingerprint: &fingerprint, token: &token, their_hash: &me.back_hash, code: &code, asked: false })
+            .map_err(text)?;
         Ok(json!({ "id": id, "code": code, "name": clean(&hello.name) }))
     }
 
     fn targets(&self) -> Vec<Target> {
         let b = lock(&self.book);
         let read = || -> rusqlite::Result<Vec<Target>> {
-            b.db.prepare_cached("SELECT id, addr, host, fingerprint, token, coalesce(tag, ''), state = 'waiting' FROM sources WHERE state <> 'ended'")?
-                .query_map([], |r| Ok(Target { id: r.get(0)?, addr: r.get(1)?, host: r.get(2)?, fingerprint: r.get(3)?, token: r.get(4)?, tag: r.get(5)?, waiting: r.get(6)? }))?
+            b.db.prepare_cached(
+                "SELECT id, addr, host, fingerprint, token, coalesce(tag, ''), linked = 0,
+                   coalesce((SELECT group_concat(calendar, ',') FROM (SELECT calendar FROM subs WHERE friend = f.id ORDER BY calendar)), '')
+                 FROM friends f WHERE ok = 1 AND ended = 0")?
+                .query_map([], |r| Ok(Target { id: r.get(0)?, addr: r.get(1)?, host: r.get(2)?, fingerprint: r.get(3)?, token: r.get(4)?, tag: r.get(5)?, waiting: r.get(6)?, want: r.get(7)? }))?
                 .collect()
         };
         read().unwrap_or_default()
@@ -663,23 +820,24 @@ impl Inner {
     }
 
     async fn sync(&self, t: &Target) -> Out<()> {
-        let (res, addr) = self.fetch(t, &format!("/v1/feed?tag={}", t.tag), MAX_FEED).await.map_err(|f| f.text().to_string())?;
-        let done = |set: &str| -> Out<()> {
-            let sql = format!("UPDATE sources SET addr = ?2, synced_at = ?3, error = NULL{set} WHERE id = ?1");
-            lock(&self.book).db.execute(&sql, params![t.id, addr.to_string(), now()]).map_err(text)?;
+        let (res, addr) = self.fetch(t, &format!("/v2/feed?tag={}&ids={}", t.tag, t.want), MAX_FEED).await.map_err(|f| f.text().to_string())?;
+        let done = || -> Out<()> {
+            let sql = "UPDATE friends SET addr = ?2, synced_at = ?3, error = NULL, linked = 1 WHERE id = ?1";
+            lock(&self.book).db.execute(sql, params![t.id, addr.to_string(), now()]).map_err(text)?;
             Ok(())
         };
         match res.status {
-            304 => done("")?,
+            304 => done()?,
             202 => {
-                // 아직 승인하지 않았다. 연결된 적이 있는 것으로 보이지 않게 시각은 남기지 않는다
-                lock(&self.book).db.execute("UPDATE sources SET error = NULL WHERE id = ?1", [&t.id]).map_err(text)?;
+                // 아직 번호를 확인하지 않았다. 연결된 적이 있는 것으로 보이지 않게 시각은 남기지 않는다
+                lock(&self.book).db.execute("UPDATE friends SET error = NULL WHERE id = ?1", [&t.id]).map_err(text)?;
             }
-            // 구독을 끊었다. 받은 사본도 지운다
+            // 친구를 끊었다. 받은 사본도 지운다
             403 => {
                 {
                     let mut b = lock(&self.book);
-                    b.db.execute("UPDATE sources SET state = 'ended', feed = NULL, tag = NULL, error = NULL WHERE id = ?1", [&t.id]).map_err(text)?;
+                    b.db.execute("UPDATE friends SET ended = 1, feed = NULL, tag = NULL, error = NULL WHERE id = ?1", [&t.id]).map_err(text)?;
+                    b.db.execute("DELETE FROM subs WHERE friend = ?1", [&t.id]).map_err(text)?;
                     b.feeds.remove(&t.id);
                 }
                 self.sweep_images();
@@ -687,27 +845,27 @@ impl Inner {
             }
             200 => {
                 let tag = sha(&res.body);
-                let feed: Feed = serde_json::from_slice(&res.body).map_err(|_| "상대의 앱이 더 새 버전입니다. 이 앱을 새 버전으로 바꾸세요")?;
-                if feed.v > VERSION {
-                    return Err("상대의 앱이 더 새 버전입니다. 이 앱을 새 버전으로 바꾸세요".into());
+                let feed: Feed = serde_json::from_slice(&res.body).map_err(|_| OTHER)?;
+                if feed.v != VERSION {
+                    return Err(OTHER.into());
                 }
-                let feed = Arc::new(sane(feed));
-                let whole = serde_json::to_string(&*feed).map_err(text)?;
+                let feed = sane(feed);
                 self.fetch_images(t, &feed).await;
                 {
                     let mut b = lock(&self.book);
-                    let n = b.db.execute("UPDATE sources SET feed = ?2, tag = ?3, state = 'active' WHERE id = ?1", params![t.id, whole, tag]).map_err(text)?;
-                    // 받는 동안 사용자가 지운 동료면 되살리지 않는다
-                    if n == 0 {
+                    // 더 이상 공개하지 않는 카테고리는 구독도 끝난다. 다시 공개하면 새로 고른다
+                    for gone in b.subs(&t.id).map_err(text)?.keys().filter(|c| !feed.calendars.iter().any(|k| k.id == **c)) {
+                        b.db.execute("DELETE FROM subs WHERE friend = ?1 AND calendar = ?2", [&t.id, gone]).map_err(text)?;
+                    }
+                    if !b.keep(&t.id, feed, Some(&tag)).map_err(text)? {
                         return Ok(());
                     }
-                    b.feeds.insert(t.id.clone(), feed);
                 }
-                done("")?;
+                done()?;
                 self.sweep_images();
                 self.bump();
             }
-            _ => return Err(Fail::Protocol.text().into()),
+            s => return status(s),
         }
         Ok(())
     }
@@ -717,7 +875,7 @@ impl Inner {
         let dir = image_dir(&self.dir);
         let want: HashSet<String> = feed.events.iter().flat_map(|s| images::hashes(&s.event.input.body)).filter(|h| !dir.join(h).exists()).collect();
         for hash in want {
-            let Ok((res, _)) = self.fetch(t, &format!("/v1/assets/{hash}"), MAX_IMAGE).await else { return };
+            let Ok((res, _)) = self.fetch(t, &format!("/v2/assets/{hash}"), MAX_IMAGE).await else { return };
             // 이름과 내용이 다르거나 이미지가 아니면 버린다
             if res.status == 200 && sha(&res.body) == hash && images::mime(&res.body).is_some() {
                 let _ = images::write(&dir, &hash, &res.body);
@@ -744,14 +902,12 @@ impl Inner {
         if words.is_empty() {
             return Ok(out);
         }
-        for (owner, name) in b.names()? {
-            for s in b.feeds.get(&owner).into_iter().flat_map(|f| &f.events) {
-                let i = &s.event.input;
-                let head = format!("{} {} {} {name}", i.title, i.location, s.category);
-                let Some(snippet) = search::matches(&words, &head, &i.body) else { continue };
-                if let Ok(Some(o)) = search::nearest(&s.event, &s.skip, now.date()) {
-                    out.push(search::Found { item: seen(s, o, &owner, &name), snippet });
-                }
+        for (s, owner, name, category) in b.shown()? {
+            let i = &s.event.input;
+            let head = format!("{} {} {category} {name}", i.title, i.location);
+            let Some(snippet) = search::matches(&words, &head, &i.body) else { continue };
+            if let Ok(Some(o)) = search::nearest(&s.event, &s.skip, now.date()) {
+                out.push(search::Found { item: seen(s, o, &owner, &name, &category), snippet });
             }
         }
         out.sort_by_key(|f| (f.item.item.input.start - now).abs());
@@ -773,7 +929,7 @@ async fn keep_syncing(inner: Arc<Inner>) {
             let next = match inner.sync(&t).await {
                 Ok(()) => (Instant::now() + if t.waiting { SYNC_WAITING } else { SYNC }, 0),
                 Err(why) => {
-                    let changed = lock(&inner.book).db.execute("UPDATE sources SET error = ?2 WHERE id = ?1 AND error IS NOT ?2", [&t.id, &why]).unwrap_or(0);
+                    let changed = lock(&inner.book).db.execute("UPDATE friends SET error = ?2 WHERE id = ?1 AND error IS NOT ?2", [&t.id, &why]).unwrap_or(0);
                     if changed > 0 {
                         inner.bump();
                     }
@@ -795,7 +951,7 @@ type Ctx = State<Arc<Inner>>;
 
 async fn pair(ConnectInfo(from): ConnectInfo<SocketAddr>, State(i): Ctx, Json(p): Json<Pair>) -> std::result::Result<Json<Paired>, StatusCode> {
     let hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
-    if !hash(&p.token_hash) || !hash(&p.commit) {
+    if ![&p.token_hash, &p.back_hash, &p.fingerprint, &p.commit].into_iter().all(|s| hash(s)) {
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut open = lock(&i.pairing);
@@ -805,26 +961,27 @@ async fn pair(ConnectInfo(from): ConnectInfo<SocketAddr>, State(i): Ctx, Json(p)
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
     let (id, nonce) = (secret(), secret());
-    open.insert(id.clone(), Pairing { ip: from.ip(), port: p.port, name: clean(&p.name), token_hash: p.token_hash, commit: p.commit, nonce_b: nonce.clone(), at: Instant::now() });
+    open.insert(id.clone(), Pairing { ip: from.ip(), asker: p, nonce_b: nonce.clone(), at: Instant::now() });
     Ok(Json(Paired { id, nonce }))
 }
 
 async fn reveal(ConnectInfo(from): ConnectInfo<SocketAddr>, State(i): Ctx, Json(r): Json<Reveal>) -> std::result::Result<Json<Hello>, StatusCode> {
-    let p = lock(&i.pairing).remove(&r.id).filter(|p| p.ip == from.ip() && sha(r.nonce.as_bytes()) == p.commit).ok_or(StatusCode::BAD_REQUEST)?;
-    let code = code(&i.id.fingerprint(), &p.token_hash, &r.nonce, &p.nonce_b);
-    let addr = SocketAddr::new(p.ip, p.port).to_string();
+    let p = lock(&i.pairing)
+        .remove(&r.id)
+        .filter(|p| p.ip == from.ip() && sha(r.nonce.as_bytes()) == p.asker.commit && sha(r.back.as_bytes()) == p.asker.back_hash)
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let a = &p.asker;
+    let code = code(a, &i.id.fingerprint(), &r.nonce, &p.nonce_b);
     let hello = {
         let b = lock(&i.book);
         let save = || -> Result<bool> {
             // 같은 PC에서 다시 요청하면 앞의 요청을 대신한다
-            b.db.execute("DELETE FROM viewers WHERE active = 0 AND (asked_at < ?1 OR addr LIKE ?2 || ':%')", params![now() - WAITING_DAYS * 86400, p.ip.to_string()])?;
-            if b.db.query_row("SELECT count(*) FROM viewers WHERE active = 0", [], |r| r.get::<_, i64>(0))? >= MAX_WAITING {
+            b.db.execute("DELETE FROM friends WHERE ok = 0 AND (asked_at < ?1 OR asked = 1 AND addr LIKE ?2 || ':%')", params![now() - WAITING_DAYS * 86400, p.ip.to_string()])?;
+            if b.db.query_row("SELECT count(*) FROM friends WHERE ok = 0", [], |r| r.get::<_, i64>(0))? >= MAX_WAITING {
                 return Ok(false);
             }
-            b.db.execute(
-                "INSERT INTO viewers(id, name, token_hash, active, code, addr, asked_at) VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6)",
-                params![uuid::Uuid::new_v4().simple().to_string(), p.name, p.token_hash, code, addr, now()],
-            )?;
+            let host: String = a.host.chars().filter(|c| c.is_alphanumeric() || "-_.".contains(*c)).take(253).collect();
+            b.add(&New { name: &a.name, addr: SocketAddr::new(p.ip, a.port).to_string(), host: format!("{host}:{}", a.port), fingerprint: &a.fingerprint, token: &r.back, their_hash: &a.token_hash, code: &code, asked: true })?;
             Ok(true)
         };
         match save() {
@@ -837,7 +994,7 @@ async fn reveal(ConnectInfo(from): ConnectInfo<SocketAddr>, State(i): Ctx, Json(
     let mut told = lock(&i.told);
     if told.is_none_or(|t| t.elapsed() > TELL_EVERY) {
         *told = Some(Instant::now());
-        (i.on_request)(p.name);
+        (i.on_request)(clean(&a.name));
     }
     Ok(Json(hello))
 }
@@ -848,20 +1005,23 @@ fn token(headers: &HeaderMap) -> Option<&str> {
 
 impl Inner {
     /// 토큰의 주인이 볼 수 있는 내용. 볼 수 없으면 응답할 상태를 돌려준다.
-    fn visible(&self, headers: &HeaderMap, from: IpAddr) -> std::result::Result<Feed, StatusCode> {
+    fn visible(&self, headers: &HeaderMap, from: IpAddr, want: Option<&HashSet<&str>>) -> std::result::Result<Feed, StatusCode> {
         let broken = |_| StatusCode::INTERNAL_SERVER_ERROR;
-        let (name, grants) = {
+        let (grants, met) = {
             let b = lock(&self.book);
-            let (id, active) = token(headers).and_then(|t| b.viewer(t)).ok_or(StatusCode::FORBIDDEN)?;
-            // 포트는 그대로 두고 IP만 바꾼다
-            b.db.execute("UPDATE viewers SET seen_at = ?2, addr = ?3 || substr(addr, instr(addr, ':')) WHERE id = ?1", params![id, now(), from.to_string()]).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            if !active {
+            let (id, ok, linked) = token(headers).and_then(|t| b.friend(t)).ok_or(StatusCode::FORBIDDEN)?;
+            if !ok {
                 return Err(StatusCode::ACCEPTED);
             }
-            (b.name(), b.grants(&id).map_err(broken)?)
+            // 상대는 번호를 확인한 뒤에만 접속하므로 서로 확인한 것이다. 포트는 그대로 두고 IP만 바꾼다
+            b.db.execute("UPDATE friends SET seen_at = ?2, linked = 1, addr = ?3 || substr(addr, instr(addr, ':')) WHERE id = ?1", params![id, now(), from.to_string()]).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            (b.grants(&id).map_err(broken)?, !linked)
         };
+        if met {
+            self.bump();
+        }
         let store = lock(&self.store);
-        feed(store.as_ref().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?, &name, &grants).map_err(broken)
+        feed(store.as_ref().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?, &grants, want).map_err(broken)
     }
 }
 
@@ -869,10 +1029,14 @@ impl Inner {
 struct Tag {
     #[serde(default)]
     tag: String,
+    /// 구독한 카테고리의 ID를 쉼표로 이은 것
+    #[serde(default)]
+    ids: String,
 }
 
 async fn send_feed(ConnectInfo(from): ConnectInfo<SocketAddr>, State(i): Ctx, headers: HeaderMap, Query(q): Query<Tag>) -> Response {
-    let body = match i.visible(&headers, from.ip()).map(|f| serde_json::to_vec(&f)) {
+    let want = q.ids.split(',').collect();
+    let body = match i.visible(&headers, from.ip(), Some(&want)).map(|f| serde_json::to_vec(&f)) {
         Ok(Ok(body)) => body,
         Ok(Err(_)) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         Err(s) => return s.into_response(),
@@ -882,7 +1046,7 @@ async fn send_feed(ConnectInfo(from): ConnectInfo<SocketAddr>, State(i): Ctx, he
 
 /// 전체 공개한 일정의 본문에 들어 있는 이미지만 준다.
 async fn send_image(ConnectInfo(from): ConnectInfo<SocketAddr>, State(i): Ctx, headers: HeaderMap, UrlPath(hash): UrlPath<String>) -> Response {
-    let feed = match i.visible(&headers, from.ip()) {
+    let feed = match i.visible(&headers, from.ip(), None) {
         Ok(f) => f,
         Err(s) => return s.into_response(),
     };

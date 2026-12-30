@@ -1,117 +1,145 @@
 import { useEffect, useState } from 'react';
 import { on } from '../lib/color';
-import type { Level, Sharing, Source, Viewer } from '../lib/types';
-import { say, setSource, shareChange, useApp } from '../state';
+import type { Category, Friend, Level, SharedCalendar, Who } from '../lib/types';
+import { canSee, say, setSub, shareChange, subsOf, useApp } from '../state';
 import { Select } from './fields';
-import { Colors, Icon, Sure } from './parts';
+import { Colors, Icon, Seg, Sure } from './parts';
 
 const css = (v: Record<string, string>) => v as React.CSSProperties;
 const DEFAULT_PORT = 47810;
+const LEVEL: Record<Level, string> = { busy: '시간만', title: '제목과 시간', full: '장소, 본문까지' };
 
 export function ago(at: number | null): string {
   if (!at) return '';
   const m = Math.floor((Date.now() / 1000 - at) / 60);
   return m < 2 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : `${Math.floor(m / 1440)}일 전`;
 }
-const stateText = (s: Source) =>
-  s.state === 'waiting' ? '승인을 기다리는 중' : s.state === 'ended' ? '공유가 끝났습니다' : s.error ? `연결 안 됨, ${ago(s.synced_at)} 내용` : ago(s.synced_at);
 
-/** 왼쪽의 동료 목록 */
-export function Peers() {
+/** 왼쪽의 구독 목록 */
+export function Subs() {
   const sharing = useApp((s) => s.sharing);
   const open = () => useApp.setState({ tab: 'share' });
   if (!sharing) return null;
-  const asks = sharing.viewers.filter((v) => !v.active).length;
+  const asks = sharing.friends.filter((f) => f.state === 'check' && f.asked).length;
+  const fresh = sharing.friends.flatMap((f) => f.calendars).filter((c) => c.fresh).length;
   return (
     <>
-      <div className="sec"><h2>동료</h2><button className="ib" aria-label="동료 추가와 공유 설정" onClick={open}><Icon name="plus" size={18} /></button></div>
-      {asks > 0 && <button className="row asks" onClick={open}><Icon name="people" size={18} />구독 요청 {asks}개</button>}
-      {sharing.sources.map((s) => (
-        <div className="row peer" key={s.id}>
-          <label><input type="checkbox" className="ck" checked={s.visible} style={css({ '--c': s.color, '--on': on(s.color) })} onChange={(e) => void setSource(s, { visible: e.target.checked })} /><span>{s.name}<small>{stateText(s)}</small></span></label>
-          <button className="ib" aria-label={`${s.name} 설정`} onClick={open}><Icon name="dots" size={18} /></button>
+      <div className="sec"><h2>구독</h2><button className="ib" aria-label="구독 추가와 친구 관리" onClick={open}><Icon name="plus" size={18} /></button></div>
+      {asks > 0 && <button className="row asks" onClick={open}><Icon name="people" size={18} />친구 요청 {asks}개</button>}
+      {fresh > 0 && <button className="row asks" onClick={open}><Icon name="plus" size={18} />새로 공개된 캘린더 {fresh}개</button>}
+      {subsOf(sharing).map(({ friend: f, calendar: c, sub }) => (
+        <div className="row peer" key={`${f.id}/${c.id}`}>
+          <label><input type="checkbox" className="ck" checked={sub.visible} style={css({ '--c': sub.color, '--on': on(sub.color) })} onChange={(e) => void setSub(f, c, { visible: e.target.checked })} />
+            <span>{c.name}<small>{f.name}{f.error && `, 연결 안 됨 (${ago(f.synced_at)} 내용)`}</small></span></label>
+          <button className="ib" aria-label={`${f.name}의 ${c.name} 설정`} onClick={open}><Icon name="dots" size={18} /></button>
         </div>
       ))}
     </>
   );
 }
 
-const LEVELS: { value: Level | ''; name: string }[] = [{ value: '', name: '공유 안 함' }, { value: 'busy', name: '시간만' }, { value: 'title', name: '제목과 시간' }, { value: 'full', name: '전체' }];
-
-/** 카테고리마다 어디까지 보여줄지 고른다. */
-function Grants({ v, done }: { v: Viewer; done: () => void }) {
-  const cats = useApp((s) => s.categories);
-  const [g, setG] = useState(v.grants);
-  const none = !cats.some((c) => g[c.id]);
-  const save = async () => {
-    const grants = Object.fromEntries(Object.entries(g).filter(([id, l]) => l && cats.some((c) => c.id === id)));
-    if ((await shareChange({ cmd: 'allow', id: v.id, grants }, v.active ? '공개 범위를 바꿨습니다' : `${v.name} 님에게 공유를 시작했습니다`)) !== undefined) done();
-  };
+/** 카테고리를 누구에게 공개할지. 카테고리 설정에 들어간다 */
+export function OpenTo({ c }: { c: Category }) {
+  const sharing = useApp((s) => s.sharing);
+  if (!sharing) return null;
+  const { who, level } = sharing.open[c.id] ?? { who: 'none', level: 'title' };
+  const save = (patch: { who?: Who; level?: Level }) => void shareChange({ cmd: 'open', category: c.id, who, level, ...patch });
+  const friends = sharing.friends.filter((f) => f.state === 'on' || f.state === 'wait');
+  const toTab = <button className="lk" onClick={() => useApp.setState({ tab: 'share' })}>구독 설정 열기</button>;
   return (
-    <div className="gr">
-      {cats.map((c) => (
-        <div key={c.id}><i className="dot" style={css({ '--ec': c.color })} /><span>{c.name}</span>
-          <Select label={`${c.name} 공개 범위`} value={g[c.id] ?? ''} options={LEVELS} onPick={(l) => setG(Object.fromEntries(Object.entries({ ...g, [c.id]: l }).filter(([, x]) => x)) as Record<string, Level>)} />
-        </div>
-      ))}
-      <p className="sm">‘전체’는 장소와 본문까지 보입니다. 할 일과 ‘공유하지 않음’ 일정은 보이지 않습니다.</p>
-      <div className="w">
-        <button className="btn k" disabled={none} onClick={() => void save()}>{v.active ? '저장' : '승인'}</button>
-        {v.active ? <button className="btn" onClick={done}>취소</button> : <button className="btn o" onClick={() => void shareChange({ cmd: 'remove_viewer', id: v.id }, '거절했습니다')}>거절</button>}
+    <div>
+      <span className="lab">공유</span>
+      <div className="en">
+        <Seg label="공유" value={who} options={[['none', '공유 안 함'], ['some', '일부 공개'], ['all', '모두에게 공개']]} onPick={(w) => save({ who: w })} />
+        {who !== 'none' && <Select label="공개 내용" value={level} options={(Object.keys(LEVEL) as Level[]).map((value) => ({ value, name: LEVEL[value] }))} onPick={(l) => save({ level: l })} />}
       </div>
+      {who === 'some' && friends.length > 0 && (
+        <div className="chips" role="group" aria-label="볼 수 있는 친구">
+          {friends.map((f) => {
+            const can = f.grants.includes(c.id);
+            return <button key={f.id} type="button" aria-pressed={can} onClick={() => void shareChange({ cmd: 'grant', friend: f.id, category: c.id, on: !can })}>{can && <Icon name="tick" size={16} />}{f.name}</button>;
+          })}
+        </div>
+      )}
+      {who !== 'none' && (
+        <p className="sm" style={{ marginTop: 8 }}>
+          {!friends.length ? <>아직 친구가 없습니다. {toTab}</>
+            : !sharing.on ? <>친구가 내 PC에 접속할 수 없는 상태입니다. {toTab}</>
+              : who === 'all' ? '친구 모두가 구독할 수 있습니다. 카테고리 이름도 보입니다.' : '고른 친구만 구독할 수 있습니다. 카테고리 이름도 보입니다.'}
+        </p>
+      )}
     </div>
   );
 }
 
-function ViewerRow({ v, sharing }: { v: Viewer; sharing: Sharing }) {
-  const [open, setOpen] = useState(false);
-  const cats = useApp((s) => s.categories);
-  const ip = v.addr.split(':')[0], back = !v.addr.endsWith(':0') && !sharing.sources.some((s) => s.addr === v.addr);
-  const given = cats.filter((c) => v.grants[c.id]).map((c) => `${c.name} ${LEVELS.find((l) => l.value === v.grants[c.id])!.name}`);
-  if (!v.active) {
-    return (
-      <section className="pc ask">
-        <h4>{v.name} 님의 구독 요청</h4>
-        <p className="sm">{ip}에서 {ago(v.asked_at)}. 상대 화면의 번호와 같은지 확인하세요.</p>
-        <p className="code" aria-label={`확인 번호 ${[...v.code].join(' ')}`}>{v.code}</p>
-        <Grants v={v} done={() => {}} />
-      </section>
-    );
-  }
+function CalendarRow({ f, c }: { f: Friend; c: SharedCalendar }) {
+  const [pick, setPick] = useState(false);
   return (
-    <section className="pc">
-      <div className="ph"><h4>{v.name}</h4>
-        {back && <button className="btn" onClick={() => void shareChange({ cmd: 'request', addr: v.addr }, '구독을 요청했습니다')}>나도 구독</button>}
-        {!open && <button className="btn" onClick={() => setOpen(true)}>공개 범위</button>}
-        <Sure label={`${v.name} 공유 끝내기`} confirm="공유 끝내기" onSure={() => void shareChange({ cmd: 'remove_viewer', id: v.id }, '공유를 끝냈습니다')}>끝내기</Sure>
+    <>
+      <div className="cr">
+        <label><input type="checkbox" className="ck" checked={!!c.sub} onChange={(e) => void shareChange({ cmd: 'subscribe', friend: f.id, calendar: c.id, on: e.target.checked }, e.target.checked ? `‘${c.name}’ 구독을 시작했습니다` : `‘${c.name}’ 구독을 끊었습니다`)} />
+          <b>{c.name}</b><small>{LEVEL[c.level]}</small>{c.fresh && <em>새로 공개</em>}</label>
+        {c.sub && <button className="cp" aria-label={`${c.name} 색 바꾸기`} aria-expanded={pick} style={css({ '--c': c.sub.color })} onClick={() => setPick(!pick)} />}
       </div>
-      {open ? <Grants v={v} done={() => setOpen(false)} /> : <p className="sm">{given.join(', ') || '공유하는 카테고리가 없습니다'}. {v.seen_at ? `마지막 접속 ${ago(v.seen_at)}` : '아직 받아 가지 않았습니다'}</p>}
-    </section>
+      {pick && c.sub && <Colors value={c.sub.color} onPick={(color) => void setSub(f, c, { color })} />}
+    </>
   );
 }
 
-function SourceRow({ s }: { s: Source }) {
-  const [name, setName] = useState(s.name), [pick, setPick] = useState(false);
-  useEffect(() => setName(s.name), [s.name]);
+function FriendCard({ f }: { f: Friend }) {
+  const sharing = useApp((s) => s.sharing)!, cats = useApp((s) => s.categories);
+  const [name, setName] = useState(f.name);
+  useEffect(() => setName(f.name), [f.name]);
+  const remove = (message: string) => void shareChange({ cmd: 'remove_friend', id: f.id }, message);
+  const code = <p className="code" aria-label={`확인 번호 ${[...f.code].join(' ')}`}>{f.code}</p>;
+  if (f.state === 'check') {
+    return (
+      <section className="pc ask">
+        <h4>{f.asked ? `${f.name} 님의 친구 요청` : `${f.name} 님에게 보낸 요청`}</h4>
+        <p className="sm">{f.asked && `${f.addr.split(':')[0]}에서 ${ago(f.asked_at)}. `}{f.name} 님의 화면에도 같은 번호가 있나요?</p>
+        {code}
+        <div className="w">
+          <button className="btn k" onClick={() => void shareChange({ cmd: 'confirm', id: f.id }, f.asked ? undefined : `${f.name} 님도 확인하면 이어집니다`)}>번호가 같습니다</button>
+          <button className="btn o" onClick={() => remove(f.asked ? '거절했습니다' : '요청을 취소했습니다')}>{f.asked ? '거절' : '취소'}</button>
+        </div>
+      </section>
+    );
+  }
+  const seen = cats.filter((c) => canSee(sharing, f, c.id)), some = cats.filter((c) => sharing.open[c.id]?.who === 'some');
   return (
     <section className="pc">
       <div className="ph">
-        <button className="cp" aria-label={`${s.name} 색 바꾸기`} aria-expanded={pick} style={css({ '--c': s.color })} onClick={() => setPick(!pick)} />
-        <input className="in" aria-label="동료 이름" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => (name.trim() ? name !== s.name && void setSource(s, { name }) : setName(s.name))} />
-        <Sure label={`${s.name} 삭제`} confirm="받은 일정까지 삭제" onSure={() => void shareChange({ cmd: 'remove_source', id: s.id }, '삭제했습니다')}>삭제</Sure>
+        <input className="in" aria-label="친구 이름" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={() => (name.trim() ? name !== f.name && void shareChange({ cmd: 'rename_friend', id: f.id, name }) : setName(f.name))} />
+        {f.state === 'ended' ? <button className="btn" onClick={() => remove('지웠습니다')}>목록에서 지우기</button>
+          : <Sure label={`${f.name} 친구 끊기`} confirm="친구와 구독 끊기" onSure={() => remove('친구를 끊었습니다')}>친구 끊기</Sure>}
       </div>
-      {pick && <Colors value={s.color} onPick={(color) => void setSource(s, { color })} />}
-      {s.state === 'waiting' ? <><p className="sm">상대가 같은 번호를 확인하고 승인하면 일정이 보입니다.</p><p className="code" aria-label={`확인 번호 ${[...s.code].join(' ')}`}>{s.code}</p></>
-        : <p className="sm">{s.state === 'ended' ? '공유가 끝나 받은 일정을 지웠습니다' : `일정 ${s.count}개, ${ago(s.synced_at)}에 받음`}</p>}
-      {s.error && <p className="err">{s.error}</p>}
+      {f.state === 'ended' ? <p className="sm">상대가 친구를 끊어 받은 일정을 지웠습니다</p> : f.state === 'wait' ? <><p className="sm">{f.name} 님이 번호를 확인하면 이어집니다</p>{code}</> : (
+        <>
+          <h5>구독할 캘린더 {f.synced_at && <small>{ago(f.synced_at)} 확인</small>}</h5>
+          {f.calendars.length ? <div>{f.calendars.map((c) => <CalendarRow key={c.id} f={f} c={c} />)}</div> : <p className="sm">{f.synced_at ? '공개된 캘린더가 없습니다' : '아직 받지 못했습니다. 친구의 앱에서 접속 허용이 켜져 있어야 합니다'}</p>}
+          <h5>내가 공개한 캘린더</h5>
+          {some.length > 0 && (
+            <div className="chips">
+              {some.map((c) => {
+                const can = f.grants.includes(c.id);
+                return <button key={c.id} type="button" aria-pressed={can} onClick={() => void shareChange({ cmd: 'grant', friend: f.id, category: c.id, on: !can })}><i className="dot" style={css({ '--ec': c.color })} />{c.name}</button>;
+              })}
+            </div>
+          )}
+          <p className="sm">{seen.length ? `${seen.map((c) => c.name).join(', ')} 공개 중. ${f.seen_at ? `${ago(f.seen_at)} 받아 감` : '아직 받아 가지 않음'}` : '없습니다. 카테고리 설정에서 공개할 수 있습니다'}</p>
+        </>
+      )}
+      {f.error && <p className="err">{f.error}</p>}
     </section>
   );
 }
 
 export function ShareTab() {
-  const sharing = useApp((s) => s.sharing);
+  const sharing = useApp((s) => s.sharing), here = useApp((s) => s.tab === 'share');
   const [name, setName] = useState(sharing?.name ?? ''), [port, setPort] = useState(String(sharing?.port ?? DEFAULT_PORT));
   const [addr, setAddr] = useState(''), [busy, setBusy] = useState(false);
+  // 이 화면을 보고 나가면 새로 공개된 것이라는 표시를 지운다
+  useEffect(() => (here ? () => void shareChange({ cmd: 'seen' }) : undefined), [here]);
   if (!sharing) return <p className="sm">공유 기능을 시작하지 못했습니다. 앱을 다시 실행해 보세요.</p>;
   const setup = async (on = sharing.on) => {
     if (name.trim() === sharing.name && +port === sharing.port && on === sharing.on) return true;
@@ -119,35 +147,30 @@ export function ShareTab() {
   };
   const request = async () => {
     setBusy(true);
-    if (await setup() && (await shareChange({ cmd: 'request', addr }, '구독을 요청했습니다')) !== undefined) setAddr('');
+    if (await setup() && (await shareChange({ cmd: 'request', addr }, '친구를 요청했습니다')) !== undefined) setAddr('');
     setBusy(false);
   };
   const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => say('주소를 복사했습니다'), () => say('복사하지 못했습니다'));
   const mine = [sharing.host, ...sharing.addrs].filter(Boolean).map((a) => (sharing.port === DEFAULT_PORT ? a : `${a}:${sharing.port}`));
   return (
     <div className="shr">
-      <div><span className="lab">동료에게 보일 내 이름</span><input className="in" aria-label="동료에게 보일 내 이름" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={() => void setup()} /></div>
-
-      <h3>동료의 일정 보기</h3>
-      <form className="w" onSubmit={(e) => { e.preventDefault(); void request(); }}>
-        <input className="in" style={{ flex: 1 }} aria-label="동료의 PC 이름이나 IP" placeholder="PC 이름이나 IP" value={addr} autoComplete="off" onChange={(e) => setAddr(e.target.value)} />
-        <button className="btn k" disabled={busy || !addr.trim() || !name.trim()}>{busy ? '연결하는 중' : '구독 요청'}</button>
-      </form>
-      {sharing.sources.map((s) => <SourceRow key={s.id} s={s} />)}
-
-      <h3>내 일정 공유</h3>
-      <label className="chk"><input type="checkbox" className="ck" checked={sharing.on} onChange={(e) => void setup(e.target.checked)} />동료의 구독 요청 받기</label>
+      <div><span className="lab">친구에게 보일 내 이름</span><input className="in" aria-label="친구에게 보일 내 이름" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={() => void setup()} /></div>
+      <label className="chk"><input type="checkbox" className="ck" checked={sharing.on} onChange={(e) => void setup(e.target.checked)} />친구가 내 PC에 접속하도록 허용</label>
       {sharing.trouble && <p className="err" role="alert">{sharing.trouble}</p>}
       {sharing.on && !sharing.trouble && (
         <>
-          <p className="sm">이 주소를 동료에게 알려 주세요. Windows가 물으면 접근을 허용하세요.</p>
+          <p className="sm">이 주소를 친구에게 알려 주세요. Windows가 물으면 접근을 허용하세요.</p>
           <div className="w">{mine.map((a) => <button key={a} className="btn o" title="복사" onClick={() => copy(a)}>{a}</button>)}</div>
         </>
       )}
       {sharing.on && <div className="po"><span className="sm">포트</span><input className="in" aria-label="포트" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))} onBlur={() => void setup()} /></div>}
-      {sharing.viewers.map((v) => <ViewerRow key={v.id} v={v} sharing={sharing} />)}
-      {sharing.on && !sharing.viewers.length && <p className="sm">아직 요청이 없습니다.</p>}
-      {sharing.viewers.some((v) => v.active) && <p className="sm">끝내도 상대 PC가 다시 접속하기 전까지는 받은 일정이 남아 있습니다.</p>}
+
+      <h3>친구</h3>
+      <form className="w" onSubmit={(e) => { e.preventDefault(); void request(); }}>
+        <input className="in" style={{ flex: 1 }} aria-label="친구의 PC 이름이나 IP" placeholder="PC 이름이나 IP" value={addr} autoComplete="off" onChange={(e) => setAddr(e.target.value)} />
+        <button className="btn k" disabled={busy || !addr.trim() || !name.trim()}>{busy ? '연결하는 중' : '친구 요청'}</button>
+      </form>
+      {sharing.friends.map((f) => <FriendCard key={f.id} f={f} />)}
     </div>
   );
 }

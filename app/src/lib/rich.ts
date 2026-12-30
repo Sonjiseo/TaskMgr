@@ -36,7 +36,7 @@ const Picture = Image.extend<ImageOptions & { url: (hash: string) => string }>({
 });
 
 const has = (o: object, k: unknown): k is string => typeof k === 'string' && Object.hasOwn(o, k);
-/** 글꼴, 크기, 글자색, 형광펜. 동료에게서 온 본문일 수 있으므로 정해진 값만 화면에 쓴다. */
+/** 글꼴, 크기, 글자색, 형광펜. 친구에게서 온 본문일 수 있으므로 정해진 값만 화면에 쓴다. */
 const LOOK = {
   f: (v: unknown) => { const css = typeof v === 'string' && fontCss(v); return css && `font-family:${css}`; },
   s: (v: unknown) => Number(v) >= 8 && Number(v) <= 72 && `font-size:${Number(v)}px`,

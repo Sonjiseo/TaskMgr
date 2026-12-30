@@ -10,7 +10,7 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "create": false, "title": "캘린더", "width": 1360, "height": 860, "minWidth": 480, "minHeight": 520, "dragDropEnabled": false }
+      { "label": "main", "create": false, "title": "캘린더", "width": 1360, "height": 860, "minWidth": 480, "minHeight": 520, "decorations": false, "dragDropEnabled": false }
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: img: http://img.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost",
