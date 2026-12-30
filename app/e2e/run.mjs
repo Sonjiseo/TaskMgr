@@ -623,6 +623,8 @@ test('템플릿 관리: 추가, 고치기, 복제, 삭제, 일정 만들기', as
   await page.click('.act >> text=삭제');
   await until(async () => assert.equal((await list()).length, 4));
   await page.click('.ls >> text="점검"');
+  await page.waitForTimeout(400);
+  await shot('templates-snack');
   await page.click('text=이 템플릿으로 일정 만들기');
   await page.waitForTimeout(500);
   assert.equal(await page.inputValue('.sheet .big'), '1/6 점검');
@@ -948,7 +950,7 @@ test('구독: 이름이 없으면 먼저 묻고 이어서 요청한다', async (
   // 주소는 IPv4와 포트 하나만 보인다
   await share({ cmd: 'setup', on: true, port: 47999, name: '성춘향' });
   await page.waitForSelector('.my b', { timeout: 8000 });
-  assert.match(await page.innerText('.my'), /^\d+\.\d+\.\d+\.\d+:47999\s+주소 복사$/);
+  assert.match(await page.innerText('.my'), /^\d+\.\d+\.\d+\.\d+:47999\s+주소 복사\s+포트$/);
   await shot('share-addr');
 }, { width: 1360, height: 900 });
 

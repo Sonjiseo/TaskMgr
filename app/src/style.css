@@ -325,7 +325,7 @@ dialog::backdrop{opacity:0;transition:opacity var(--t2),overlay var(--t2) allow-
 @media(prefers-reduced-motion:no-preference){.boot .ev,.boot .lr{animation:rise .42s var(--out) backwards}}
 @keyframes rise{from{opacity:0;transform:translateY(14px)}}
 /* 창 아래쪽의 단추를 가리지 않게 한다 */
-dialog:is(.wide,.sheet) #snack{bottom:96px}
+dialog:is(.wide,.sheet) #snack{bottom:96px}dialog.wide #snack{bottom:calc((100vh - min(690px,100vh - 32px - var(--wb)))/2 + 78px)}
 /* 본문 */
 .bar2{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:2px;padding:5px;background:var(--fill);border-radius:12px}
 .bar2 button{min-width:34px;height:34px;padding:0 8px;border-radius:6px;font-weight:700;display:grid;place-items:center;transition:background-color var(--t1)}
