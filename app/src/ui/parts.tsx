@@ -105,9 +105,9 @@ export function Modal({ open, label, className, onClose, children }: {
     return e.target === ref.current && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
   };
   return (
-    <dialog ref={ref} aria-label={label} className={className} onCancel={(e) => { e.preventDefault(); onClose(); }}
+    <dialog ref={ref} aria-label={label} className={className} onCancel={(e) => { if (e.target !== ref.current) return; e.preventDefault(); onClose(); }}
       // 크롬은 Esc를 두 번 누르면 cancel 없이 닫는다. 이벤트는 늦게 오므로 그사이 다시 열렸으면 닫지 않는다
-      onClose={() => open && !ref.current!.open && onClose()}
+      onClose={(e) => e.target === ref.current && open && !ref.current!.open && onClose()}
       onPointerDown={(e) => (press.current = outside(e))} onClick={(e) => press.current && outside(e) && onClose()}>
       {children}
     </dialog>

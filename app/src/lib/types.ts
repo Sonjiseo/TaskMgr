@@ -46,7 +46,7 @@ export interface Friend {
   /** 일부 공개한 내 카테고리 가운데 이 친구에게 보여주는 것 */
   grants: string[];
 }
-export interface Sharing { rev: number; on: boolean; port: number; name: string; host: string; addrs: string[]; trouble: string | null; friends: Friend[]; open: Record<string, { who: Who; level: Level }> }
+export interface Sharing { rev: number; on: boolean; port: number; name: string; /** 이 PC의 IPv4 주소. 네트워크에 연결되지 않았으면 없다 */ addr: string | null; trouble: string | null; friends: Friend[]; open: Record<string, { who: Who; level: Level }> }
 export type ShareCommand =
   | { cmd: 'state' | 'sync' | 'seen' }
   | { cmd: 'events'; from: Day; to: Day }

@@ -529,8 +529,8 @@ impl Share {
             Command::State => {
                 let b = lock(&i.book);
                 json!({
-                    "rev": i.rev.load(Ordering::Relaxed), "on": b.on(), "port": b.port(), "name": b.name(), "host": host(),
-                    "addrs": addrs(), "trouble": *lock(&i.trouble), "friends": b.friends().map_err(text)?, "open": b.open_to().map_err(text)?,
+                    "rev": i.rev.load(Ordering::Relaxed), "on": b.on(), "port": b.port(), "name": b.name(), "addr": crate::lan::address(),
+                    "trouble": *lock(&i.trouble), "friends": b.friends().map_err(text)?, "open": b.open_to().map_err(text)?,
                 })
             }
             Command::Events { from, to } => json!(lock(&i.book).events(from, to).map_err(text)?),
@@ -665,23 +665,6 @@ impl Share {
 fn host() -> String {
     gethostname::gethostname().to_string_lossy().into_owned()
 }
-/// 친구에게 알려 줄 이 PC의 주소
-fn addrs() -> Vec<String> {
-    let mut all: Vec<_> = local_ip_address::list_afinet_netifas()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(_, ip)| match ip {
-            IpAddr::V4(v) if !v.is_loopback() && !v.is_link_local() => Some(v.to_string()),
-            _ => None,
-        })
-        .collect();
-    // 실제로 밖에 나갈 때 쓰는 주소를 맨 앞에 둔다
-    let main = local_ip_address::local_ip().map(|ip| ip.to_string()).unwrap_or_default();
-    all.sort_by_key(|a| *a != main);
-    all.dedup();
-    all
-}
-
 // ---------- 구독하는 쪽 ----------
 
 #[derive(Serialize, Deserialize)]

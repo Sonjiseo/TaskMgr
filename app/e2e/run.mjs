@@ -867,7 +867,7 @@ test('구독: 친구를 맺고, 골라서 구독하고, 끝낸다', async ({ pag
   await open();
   await page.click('[aria-label="구독 추가와 친구 관리"]');
   await page.fill('[aria-label="친구에게 보일 내 이름"]', '성춘향');
-  await page.fill('[aria-label="친구의 PC 이름이나 IP"]', you.addr);
+  await page.fill('[aria-label="친구의 주소"]', you.addr);
   await page.click('.shr form button');
   await page.waitForSelector('.pc.ask .code');
   const theirs = async () => (await you.share({ cmd: 'state' })).friends[0];
@@ -921,6 +921,33 @@ test('구독: 친구를 맺고, 골라서 구독하고, 끝낸다', async ({ pag
   // 화면은 3초마다 공유 상태를 읽는다
   await page.waitForFunction(() => !document.querySelector('.peer, #cal .ev.own'), null, { timeout: 8000 });
   assert.equal((await share({ cmd: 'state' })).friends[0].state, 'ended');
+}, { width: 1360, height: 900 });
+
+test('구독: 이름이 없으면 먼저 묻고 이어서 요청한다', async ({ page, open, peer, share, shot, until }) => {
+  const you = await peer('이몽룡');
+  await open();
+  await page.click('[aria-label="설정"]');
+  await page.click('.nav >> text=구독');
+  await page.fill('[aria-label="친구의 주소"]', you.addr);
+  await page.click('text="친구 요청"');
+  await page.waitForSelector('[aria-label="내 이름"]');
+  await shot('share-name');
+  // Esc로 닫으면 설정은 그대로 있고 아무것도 보내지 않는다
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  assert.equal(await page.inputValue('[aria-label="친구의 주소"]'), you.addr);
+  assert.equal((await share({ cmd: 'state' })).friends.length, 0);
+  await page.click('text="친구 요청"');
+  await page.keyboard.type('성춘향');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.pc.ask:has-text("이몽룡")');
+  await until(async () => assert.equal((await you.share({ cmd: 'state' })).friends[0].name, '성춘향'));
+  assert.equal(await page.inputValue('[aria-label="친구에게 보일 내 이름"]'), '성춘향');
+  // 주소는 IPv4와 포트 하나만 보인다
+  await share({ cmd: 'setup', on: true, port: 47999, name: '성춘향' });
+  await page.waitForSelector('.my b', { timeout: 8000 });
+  assert.match(await page.innerText('.my'), /^\d+\.\d+\.\d+\.\d+:47999\s+주소 복사$/);
+  await shot('share-addr');
 }, { width: 1360, height: 900 });
 
 test('구독: 온 요청을 화면에서 확인하면 서로 이어진다', async ({ page, open, peer, share, port, shot, until }) => {

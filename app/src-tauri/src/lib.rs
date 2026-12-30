@@ -8,6 +8,7 @@ pub mod images;
 mod model;
 pub mod remind;
 mod repeat;
+mod lan;
 mod net;
 mod search;
 pub mod share;

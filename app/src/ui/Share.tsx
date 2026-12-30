@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { on } from '../lib/color';
 import type { Category, Friend, Level, SharedCalendar, Who } from '../lib/types';
 import { canSee, say, setSub, shareChange, subsOf, useApp } from '../state';
 import { Select } from './fields';
-import { Colors, Icon, Seg, Sure } from './parts';
+import { Colors, Icon, Modal, Seg, Sure } from './parts';
 
 const css = (v: Record<string, string>) => v as React.CSSProperties;
 const DEFAULT_PORT = 47810;
@@ -134,43 +134,63 @@ function FriendCard({ f }: { f: Friend }) {
   );
 }
 
+function AskName({ run, onClose, onName }: { run: ((as: string) => void) | null; onClose: () => void; onName: (name: string) => void }) {
+  const [text, setText] = useState(''), box = useRef<HTMLInputElement>(null);
+  // 창이 열린 뒤에 옮겨야 닫기 단추로 가지 않는다
+  useEffect(() => { if (run) box.current?.focus(); }, [run]);
+  return (
+    <Modal open={!!run} label="내 이름 정하기" onClose={onClose}>
+      <div className="dh2"><h2>내 이름을 먼저 정해 주세요</h2><button className="ib" aria-label="닫기" onClick={onClose}><Icon name="x" /></button></div>
+      <form className="nm" onSubmit={(e) => { e.preventDefault(); const as = text.trim(); if (!as) return; onName(as); onClose(); run?.(as); }}>
+        <p>이름이 있어야 친구를 추가할 수 있습니다. 친구의 화면에 이 이름이 보입니다.</p>
+        <input ref={box} className="in" aria-label="내 이름" placeholder="예: 홍길동" value={text} maxLength={40} onChange={(e) => setText(e.target.value)} />
+        <div className="w"><button className="btn k" disabled={!text.trim()}>저장하고 계속</button><button type="button" className="btn" onClick={onClose}>취소</button></div>
+      </form>
+    </Modal>
+  );
+}
+
 export function ShareTab() {
   const sharing = useApp((s) => s.sharing), here = useApp((s) => s.tab === 'share');
   const [name, setName] = useState(sharing?.name ?? ''), [port, setPort] = useState(String(sharing?.port ?? DEFAULT_PORT));
   const [addr, setAddr] = useState(''), [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState<((as: string) => void) | null>(null);
   // 이 화면을 보고 나가면 새로 공개된 것이라는 표시를 지운다
   useEffect(() => (here ? () => void shareChange({ cmd: 'seen' }) : undefined), [here]);
   if (!sharing) return <p className="sm">공유 기능을 시작하지 못했습니다. 앱을 다시 실행해 보세요.</p>;
-  const setup = async (on = sharing.on) => {
-    if (name.trim() === sharing.name && +port === sharing.port && on === sharing.on) return true;
-    return (await shareChange({ cmd: 'setup', on, port: Math.min(65535, +port || DEFAULT_PORT), name })) !== undefined;
+  const setup = async (on = sharing.on, as = name) => {
+    if (as.trim() === sharing.name && +port === sharing.port && on === sharing.on) return true;
+    return (await shareChange({ cmd: 'setup', on, port: Math.min(65535, +port || DEFAULT_PORT), name: as })) !== undefined;
   };
-  const request = async () => {
+  /** 친구에게 보일 이름이 있어야 할 수 있는 일. 없으면 먼저 묻고 이어서 한다 */
+  const named = (run: (as: string) => void) => (name.trim() ? run(name) : setAsk(() => run));
+  const request = async (as: string) => {
     setBusy(true);
-    if (await setup() && (await shareChange({ cmd: 'request', addr }, '친구를 요청했습니다')) !== undefined) setAddr('');
+    if (await setup(sharing.on, as) && (await shareChange({ cmd: 'request', addr })) !== undefined) setAddr('');
     setBusy(false);
   };
   const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => say('주소를 복사했습니다'), () => say('복사하지 못했습니다'));
-  const mine = [sharing.host, ...sharing.addrs].filter(Boolean).map((a) => (sharing.port === DEFAULT_PORT ? a : `${a}:${sharing.port}`));
+  const mine = sharing.addr && `${sharing.addr}:${sharing.port}`;
   return (
     <div className="shr">
       <div><span className="lab">친구에게 보일 내 이름</span><input className="in" aria-label="친구에게 보일 내 이름" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={() => void setup()} /></div>
-      <label className="chk"><input type="checkbox" className="ck" checked={sharing.on} onChange={(e) => void setup(e.target.checked)} />친구가 내 PC에 접속하도록 허용</label>
+      <label className="chk"><input type="checkbox" className="ck" checked={sharing.on} onChange={(e) => { const on = e.target.checked; if (on) named((as) => void setup(true, as)); else void setup(false); }} />친구가 내 PC에 접속하도록 허용</label>
       {sharing.trouble && <p className="err" role="alert">{sharing.trouble}</p>}
       {sharing.on && !sharing.trouble && (
         <>
-          <p className="sm">이 주소를 친구에게 알려 주세요. Windows가 물으면 접근을 허용하세요.</p>
-          <div className="w">{mine.map((a) => <button key={a} className="btn o" title="복사" onClick={() => copy(a)}>{a}</button>)}</div>
+          <p className="sm">{mine ? '이 주소를 친구에게 알려 주세요. Windows가 물으면 접근을 허용하세요.' : '네트워크에 연결되어 있지 않습니다'}</p>
+          {mine && <div className="w my"><b>{mine}</b><button className="btn o" onClick={() => copy(mine)}>주소 복사</button></div>}
         </>
       )}
       {sharing.on && <div className="po"><span className="sm">포트</span><input className="in" aria-label="포트" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))} onBlur={() => void setup()} /></div>}
 
       <h3>친구</h3>
-      <form className="w" onSubmit={(e) => { e.preventDefault(); void request(); }}>
-        <input className="in" style={{ flex: 1 }} aria-label="친구의 PC 이름이나 IP" placeholder="PC 이름이나 IP" value={addr} autoComplete="off" onChange={(e) => setAddr(e.target.value)} />
-        <button className="btn k" disabled={busy || !addr.trim() || !name.trim()}>{busy ? '연결하는 중' : '친구 요청'}</button>
+      <form className="w" onSubmit={(e) => { e.preventDefault(); named((as) => void request(as)); }}>
+        <input className="in" style={{ flex: 1 }} aria-label="친구의 주소" placeholder="친구의 주소. 예: 192.168.0.10:47810" value={addr} autoComplete="off" onChange={(e) => setAddr(e.target.value)} />
+        <button className="btn k" disabled={busy || !addr.trim()}>{busy ? '연결하는 중' : '친구 요청'}</button>
       </form>
       {sharing.friends.map((f) => <FriendCard key={f.id} f={f} />)}
+      <AskName run={ask} onClose={() => setAsk(null)} onName={setName} />
     </div>
   );
 }
