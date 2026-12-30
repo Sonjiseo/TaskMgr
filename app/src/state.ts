@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom';
 import { create } from 'zustand';
-import { call, onHolidays, share } from './lib/api';
+import { call, onChanged, onHolidays, share } from './lib/api';
 import { addDays, addMonths, minutesBetween, dayOf, daysFrom, isWeekend, minutesOf, monthStart, nowWall, today, wall, weekStart, diffDays, type Day, type Wall } from './lib/dates';
 import { holidayOf, NONE } from './lib/holidays';
 import { paletteOf } from './lib/themes';
@@ -150,6 +150,14 @@ export async function start() {
   }
 }
 
+/** 작은 입력창에 필요한 것만 읽는다. 달력은 읽지 않으므로 `ready`는 그대로 둔다. */
+export async function startQuick() {
+  const now = nowWall(), day = dayOf(now);
+  const { settings, categories, holidays } = await call<Data>({ cmd: 'load', from: day, to: addDays(day, 1) });
+  set({ settings, categories, holidays, now, dark: isDark(settings) });
+  setMotion(settings.motion);
+}
+
 // ---------- 이동 ----------
 
 function move(view: View, cur: Day, type: string) {
@@ -275,9 +283,10 @@ export const saveTask = (task: Task, message?: string) => {
 };
 export const finishTask = (t: Task) => saveTask({ ...t, done_at: t.done_at ? null : nowWall() }, t.done_at ? '다시 할 일로 바꿨습니다' : `‘${t.title}’ 끝냈습니다`);
 export const addTask = (task: Partial<Task> & { title: string }) =>
-  change<string>({ cmd: 'add_task', task: { id: '', category_id: todoCategory(), body: '', due: null, start: null, minutes: 30, done_at: null, remind: null, ...task } }, '할 일을 추가했습니다');
+  change<string>({ cmd: 'add_task', task: blankTask(task) }, '할 일을 추가했습니다');
+export const blankTask = (task: Partial<Task> & { title: string }): Task => ({ id: '', category_id: todoCategory(), body: '', due: null, start: null, minutes: 30, done_at: null, remind: null, ...task });
 /** 따로 고르지 않은 할 일은 `할 일` 카테고리에 넣는다. 지웠으면 첫 카테고리다. */
-const todoCategory = () => categoryOf(get().categories, 'todo').id;
+export const todoCategory = () => categoryOf(get().categories, 'todo').id;
 export const openTask = (task: Task, rect: Rect) => { draft = null; set({ ghost: null, pop: { kind: 'task', key: nextKey(), task, rect } }); };
 export const removeTask = (t: Task) => change({ cmd: 'delete_task', id: t.id }, '휴지통으로 옮겼습니다', undefined, () => ({ name: '완전히 삭제', run: () => void purge([`task:${t.id}`]) }));
 export const toggleSide = () => {
@@ -442,7 +451,9 @@ setInterval(() => { if (!document.hidden && get().ready) readSharing().catch(() 
 
 // ---------- 바깥 변화 ----------
 
-onHolidays(() => { if (!get().lifted) load((u) => u()).catch(() => {}); });
+const reload = () => { if (get().ready && !get().lifted) load((u) => u()).catch(() => {}); };
+onHolidays(reload);
+onChanged(reload);
 
 media.addEventListener('change', () => set((s) => ({ dark: isDark(s.settings) })));
 setInterval(() => {

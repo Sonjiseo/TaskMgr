@@ -1280,6 +1280,44 @@ test('할 일 메뉴와 삭제, 빈 목록, 쓰던 할 일', async ({ page, open
   assert.equal(await page.locator('.find #snack:not([hidden])').evaluateAll((l) => l.filter((e) => getComputedStyle(e).position !== 'static').length), 0);
 });
 
+test('작은 입력창: 달력 없이 일정과 할 일을 추가한다', async ({ page, call, shot, until }) => {
+  const load = () => call({ cmd: 'load', from: '2027-01-01', to: '2027-02-01' });
+  const open = async (kind) => { await page.goto(`http://localhost:1420/?quick=${kind}`); await page.waitForSelector('.qa'); await page.addStyleTag({ content: 'body{background:linear-gradient(120deg,#9db7e8,#e8c9b0)!important}' }); };
+  await open('event');
+  assert.equal(await page.locator('.app').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), '일정 추가');
+  assert.equal(await page.isDisabled('.qf .k'), true);
+  await shot('qa-empty');
+  // 시각을 적지 않으면 가까운 시각을 보여 주고 그대로 넣는다
+  await page.keyboard.type('자리 정리');
+  assert.match(await page.innerText('.qf [role=status]'), /^오늘, .*10:\d0~11:\d0$/);
+  await page.fill('.qi input', '내일 오후 3시 팀 회의 #회의 @3층');
+  assert.equal(await page.innerText('.chips [aria-pressed=true]'), '회의');
+  assert.match(await page.innerText('.qf [role=status]'), /^내일, 1월 7일.*15:00~16:00, 3층$/);
+  await shot('qa-event');
+  await page.click('.chips >> text=마감');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.qd');
+  await page.waitForTimeout(350);
+  await shot('qa-done');
+  await until(async () => { const e = (await load()).events; assert.deepEqual(e.map((x) => [x.title, x.start, x.category_id, x.location]), [['팀 회의', '2027-01-07T15:00', 'due', '3층']]); });
+  await page.waitForSelector('.qi', { timeout: 3000 });
+  assert.equal(await page.inputValue('.qi input'), '');
+  // 할 일로 바꾸어 넣는다
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.type('금요일까지 보고서 제출');
+  assert.equal(await page.innerText('.chips [aria-pressed=true]'), '할 일');
+  await page.keyboard.press('Enter');
+  await until(async () => assert.deepEqual((await load()).tasks.map((t) => [t.title, t.due, t.category_id]), [['보고서 제출', '2027-01-08', 'todo']]));
+  await call({ cmd: 'set_settings', settings: { ...(await load()).settings, theme: 'dark' } });
+  await open('task');
+  await page.keyboard.type('비품 신청');
+  assert.equal(await page.innerText('.qf [role=status]'), '날짜 없음');
+  await shot('qa-dark');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.inputValue('.qi input'), '');
+}, { width: 600, height: 170 });
+
 test('좁은 창의 새 화면들', async ({ page, open, add, shot }) => {
   await add('회의', '06T10:00', '06T11:00');
   await open();

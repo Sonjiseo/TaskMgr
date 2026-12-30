@@ -1,6 +1,6 @@
-import { addDays, dayOf, diffDays, isDay, minutesOf, parts, wall, weekday, WEEKDAYS, type Day, type Wall } from './dates';
-import { firstOn, writeRule, type Rule } from './repeat';
-import type { Category, EventInput } from './types';
+import { addDays, clock, dayOf, dayText, diffDays, isDay, minutesOf, parts, wall, weekday, WEEKDAYS, type Day, type Wall } from './dates';
+import { firstOn, repeatName, writeRule, type Rule } from './repeat';
+import type { Category, EventInput, Task } from './types';
 
 /** `다음 주 화요일 오후 3시 팀 회의 #회의` 같은 한 줄을 일정으로 읽는다. 읽지 못한 글자는 제목으로 남긴다. */
 export interface Quick {
@@ -156,3 +156,17 @@ export const quickEvent = (q: Quick, base: EventInput): EventInput => ({
     ? { all_day: true, start: wall(q.day), end: wall(addDays(q.last, 1)) }
     : { all_day: false, start: wall(q.day, q.start), end: wall(q.day, q.end) }),
 });
+
+/** 읽은 내용을 할 일로 바꾼다. 시각이 있으면 그 시간에 놓고, 날짜만 있으면 기한으로 본다. */
+export const quickTask = (q: Quick): Partial<Task> & { title: string } => ({
+  title: q.title, ...(q.category_id && { category_id: q.category_id }),
+  ...(q.timed && (q.start !== null && !q.due ? { start: wall(q.day, q.start), minutes: Math.min(1440, q.end - q.start) } : { due: q.day })),
+});
+
+/** 잘못 읽었는지 바로 알 수 있게 날짜를 모두 적는다 */
+export const near = (d: Day, today: Day) => { const n = ['오늘', '내일', '모레'][diffDays(today, d)]; return `${n ? `${n}, ` : ''}${dayText(d, today)}`; };
+export const describe = (q: Quick, today: Day) => [
+  q.timed && (q.last > q.day ? `${dayText(q.day, today)}~${dayText(q.last, today)}` : near(q.day, today)) + (q.start === null ? (q.due ? '까지' : ' 종일') : ` ${clock(q.start)}~${clock(q.end % 1440)}`),
+  q.rrule && repeatName(q.rrule), q.location,
+].filter(Boolean).join(', ');
+export const describeTask = (q: Quick, today: Day) => (!q.timed ? '날짜 없음' : q.start !== null && !q.due ? describe(q, today) : `${near(q.day, today)}까지`);

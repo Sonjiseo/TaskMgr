@@ -552,3 +552,11 @@ dialog .nm{display:grid;gap:16px;padding:4px 22px 22px}.nm .in{width:100%}
 .md{grid-template-columns:164px minmax(0,1fr);gap:0 22px}
 @media(max-width:700px){.two.env,.md{grid-template-columns:minmax(0,1fr)}.two.env{gap:20px}.al.rw>div{grid-template-columns:128px minmax(0,1fr)}}
 .env .fl.rw{gap:10px}.env .fl.rw>div{grid-template-columns:76px minmax(0,1fr)}.env .fl .sw{gap:5px}.env .fl .sw button,.env .fl .sw label{width:29px;height:29px}.env .fl .sw button:first-child{width:44px}.themes{margin-bottom:18px}
+/* 달력 없이 뜨는 작은 입력창. 숨은 창에서도 높이를 바로 잴 수 있게 폭을 고정한다(`QUICK_WIDTH`). 뒤의 흐림은 Windows가 그리고, 여기서는 글자가 읽히도록 바탕색을 옅게 덮는다 */
+.quickwin,.quickwin body{background:none}
+.qa{width:600px;padding:14px 16px;background:color-mix(in srgb,var(--raise) 62%,#0000);overflow:hidden}
+.qi{display:flex;align-items:center;gap:14px}.qi input{flex:1;border:0;outline:0;background:none;font-size:20px;height:42px;padding:0 4px}.qi input::placeholder{color:var(--mute)}
+.qa .chips{margin:10px 0 12px}.qa .chips button{height:32px;background:color-mix(in srgb,var(--ink) 7%,#0000)}.qa .chips button[aria-pressed=true]{background:var(--ink)}.qa .seg{background:color-mix(in srgb,var(--ink) 7%,#0000);flex:none}
+.qf{display:flex;align-items:center;gap:6px;border-top:1px solid color-mix(in srgb,var(--ink) 10%,#0000);padding-top:12px}.qf>span{flex:1;padding-left:4px;font-size:14px;font-weight:550;font-variant-numeric:tabular-nums}.qf .bad{color:var(--hol)}
+.qd{display:flex;align-items:center;gap:14px;min-height:58px;padding:0 4px;animation:qd var(--t2) var(--out)}.qd>div{flex:1}.qd b{display:block;font-size:16px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.qd small{color:var(--mute);font-size:var(--f1)}.qd>span{font-size:14px;color:var(--mute);flex:none}
+@keyframes qd{from{opacity:0;translate:0 6px}}

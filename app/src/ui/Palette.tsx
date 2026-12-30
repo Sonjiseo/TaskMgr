@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { call, share } from '../lib/api';
-import { clock, dayOf, dayText, diffDays, wall } from '../lib/dates';
+import { dayOf, dayText } from '../lib/dates';
 import { placed } from '../lib/layout';
-import { parseQuick, quickEvent, type Quick } from '../lib/quick';
-import { repeatName } from '../lib/repeat';
+import { describe, describeTask, parseQuick, quickEvent, quickTask } from '../lib/quick';
 import type { Results } from '../lib/types';
 import { addTask, blank, categoryOf, change, compose, jump, reveal, say, slot, taskEvent, useApp } from '../state';
 import { Icon, Modal } from './parts';
@@ -11,13 +10,6 @@ import { whenText } from './Popover';
 
 const close = () => useApp.setState({ finding: false });
 const EXAMPLES = ['내일 오후 3시 팀 회의 #회의', '매주 월요일 10시 주간회의', '금요일까지 보고서 제출', '1/14~1/15 출장'];
-
-/** 잘못 읽었는지 바로 알 수 있게 날짜를 모두 적는다 */
-const near = (d: string, today: string) => { const n = ['오늘', '내일', '모레'][diffDays(today, d)]; return `${n ? `${n}, ` : ''}${dayText(d, today)}`; };
-const describe = (q: Quick, today: string) => [
-  q.timed && (q.last > q.day ? `${dayText(q.day, today)}~${dayText(q.last, today)}` : near(q.day, today)) + (q.start === null ? (q.due ? '까지' : ' 종일') : ` ${clock(q.start)}~${clock(q.end % 1440)}`),
-  q.rrule && repeatName(q.rrule), q.location,
-].filter(Boolean).join(', ');
 
 /** 한 칸에서 찾기와 만들기를 함께 한다. 날짜나 시각을 적으면 만들기가, 아니면 찾은 것이 먼저 나온다. */
 function Body() {
@@ -47,13 +39,13 @@ function Body() {
   };
   const makeTask = () => {
     close();
-    void addTask({ title: q.title, ...(q.category_id && { category_id: q.category_id }), ...(q.timed && (q.start !== null && !q.due ? { start: wall(q.day, q.start), minutes: Math.min(1440, q.end - q.start) } : { due: q.day })) });
+    void addTask(quickTask(q));
     useApp.setState({ side: true });
   };
   interface Item { key: string; icon: 'plus' | 'tick' | null; color?: string; name: string; note: string; more?: string; run: () => void; done?: boolean }
   const make: Item[] = q.title ? [
     { key: 'event', icon: 'plus', name: `일정 만들기: ${q.title}`, note: describe(q, today) || '날짜와 시간 고르기', color: q.category_id ? cat(q.category_id).color : undefined, run: makeEvent },
-    { key: 'task', icon: 'tick', name: `할 일 추가: ${q.title}`, note: q.timed ? (q.start !== null && !q.due ? describe(q, today) : `${near(q.day, today)}까지`) : '날짜 없음', run: makeTask },
+    { key: 'task', icon: 'tick', name: `할 일 추가: ${q.title}`, note: describeTask(q, today), run: makeTask },
   ] : [];
   if (q.due) make.reverse();
   const hits: Item[] = found && text.trim() ? [

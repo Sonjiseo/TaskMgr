@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { dayLabel, dayOf, hoursText, minutesOf, nowWall, clock, wall, type Day } from '../lib/dates';
-import { parseQuick } from '../lib/quick';
+import { dayLabel, dayOf, hoursText, minutesOf, nowWall, clock, type Day } from '../lib/dates';
+import { parseQuick, quickTask } from '../lib/quick';
 import type { Task } from '../lib/types';
 import { addTask, catChoices, categoryOf, closePop, finishTask, center, note, openTask, removeTask, saveTask, setDraft, taskEvent, toggleSide, useApp } from '../state';
 import { startPress } from './drag';
@@ -97,11 +97,7 @@ export function Tasks() {
     const q = parseQuick(text, nowWall(), categories);
     if (!q.title) return;
     setText('');
-    const at = q.start !== null && !q.due;
-    await addTask({
-      title: q.title, ...(q.category_id && { category_id: q.category_id }),
-      ...(q.timed && (at ? { start: wall(q.day, q.start!), minutes: Math.min(1440, q.end - q.start!) } : { due: q.day })),
-    });
+    await addTask(quickTask(q));
   };
   return (
     <aside id="tasks" aria-label="할 일">

@@ -10,9 +10,10 @@ use tauri::{
     http,
     ipc::{InvokeBody, Request},
     webview::PageLoadEvent,
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent,
+    window::{Color, Effect, EffectsBuilder},
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
@@ -24,7 +25,7 @@ use team_calendar::{
     holidays, images,
     remind::{Alert, Reminder},
     share::{self, Share, SharedStore as Shared},
-    Scale, Settings, Store,
+    Scale, Settings, Store, Theme,
 };
 
 fn with<T>(shared: &Shared, f: impl FnOnce(&mut Store) -> team_calendar::Result<T>) -> Result<T, String> {
@@ -33,8 +34,14 @@ fn with<T>(shared: &Shared, f: impl FnOnce(&mut Store) -> team_calendar::Result<
 }
 
 #[tauri::command]
-async fn call(command: Command, store: State<'_, Shared>) -> Result<Value, String> {
-    with(&store, |s| api::run(s, command))
+async fn call(command: Command, window: WebviewWindow, store: State<'_, Shared>) -> Result<Value, String> {
+    let adds = matches!(command, Command::CreateEvent { .. } | Command::AddTask { .. });
+    let out = with(&store, |s| api::run(s, command))?;
+    // 입력창에서 넣은 것을 뒤에 열려 있는 달력에도 보인다
+    if adds && window.label() == QUICK {
+        let _ = window.emit("changed", ());
+    }
+    Ok(out)
 }
 
 /// 공유를 시작하지 못해도 내 일정은 쓸 수 있어야 한다
@@ -104,8 +111,8 @@ async fn refresh_holidays(store: &Shared, force: bool) -> Result<Option<bool>, S
 #[derive(Clone, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Ask {
-    /// 빠른 입력 열기
-    Quick,
+    /// 입력창에서 쓰던 일정을 이어서 자세히 쓰기
+    Compose { event: Value },
     /// 알림에서 고른 일정 열기
     #[cfg_attr(not(windows), allow(dead_code))]
     Open { alert: Alert },
@@ -130,22 +137,135 @@ fn ask(app: &AppHandle, what: Ask) {
 
 /// 창을 보여준다. 숨긴 채로 시작했으면 이때 처음 만든다.
 fn show(app: &AppHandle) {
-    let w = app.get_webview_window("main").or_else(|| {
+    if let Some(w) = app.get_webview_window("main") {
+        return reveal(&w);
+    }
+    // Windows에서는 메뉴나 단축키를 처리하는 중에 창을 만들면 멈출 수 있어 따로 만든다
+    let app = app.clone();
+    std::thread::spawn(move || {
         let config = app.config().app.windows.first()?;
-        WebviewWindowBuilder::from_config(app, config).ok()?.build().ok()
+        reveal(&WebviewWindowBuilder::from_config(&app, config).ok()?.build().ok()?);
+        Some(())
     });
-    if let Some(w) = w {
-        zoom(&w, settings(app).scale);
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-        let _ = fit_screen(&w);
+}
+fn reveal(w: &WebviewWindow) {
+    zoom(w, settings(w.app_handle()).scale);
+    let _ = w.show();
+    let _ = w.unminimize();
+    let _ = w.set_focus();
+    let _ = fit_screen(w);
+}
+
+/// 달력을 열지 않고 한 줄로 추가하는 작은 창
+const QUICK: &str = "quick";
+const QUICK_WIDTH: f64 = 600.0;
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Event,
+    Task,
+}
+/// 입력창이 무엇을 추가하려고 열렸는지. 창이 아직 없을 수 있으므로 담아 두고 화면이 가져가게 한다.
+#[derive(Default)]
+struct Quick(Mutex<Option<Kind>>);
+
+/// 입력창을 부탁한다. 화면이 내용을 다 그린 뒤 `quick_show`로 띄워서 빈 창이 보이지 않게 한다.
+fn quick(app: &AppHandle, kind: Kind) {
+    *app.state::<Quick>().0.lock().unwrap_or_else(PoisonError::into_inner) = Some(kind);
+    if app.get_webview_window(QUICK).is_some() {
+        let _ = app.emit("quick", ());
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let made = WebviewWindowBuilder::new(&app, QUICK, WebviewUrl::App("index.html?quick".into()))
+            .title("빠른 입력")
+            .inner_size(QUICK_WIDTH, 160.0)
+            .visible(false)
+            .decorations(false)
+            .transparent(true)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .skip_taskbar(true)
+            .always_on_top(true)
+            .build();
+        match made {
+            Ok(w) => round(&w),
+            Err(e) => eprintln!("입력창을 만들지 못했습니다: {e}"),
+        }
+    });
+}
+
+/// Windows 11에서 모서리를 둥글게 한다. 그 전 버전은 이 값을 모르므로 각진 채로 둔다.
+fn round(_w: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = _w.hwnd() {
+        use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+        let how = DWMWCP_ROUND;
+        // SAFETY: 방금 만든 창이고, `how`는 호출하는 동안 살아 있다
+        unsafe { DwmSetWindowAttribute(hwnd.0 as _, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&raw const how).cast(), size_of_val(&how) as u32) };
     }
 }
 
+#[tauri::command]
+fn take_quick(quick: State<Quick>) -> Option<Kind> {
+    quick.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
+/// 입력창을 내용의 높이에 맞춘다. `open`이면 마우스가 있는 모니터에 띄운다.
+#[tauri::command]
+async fn quick_show(window: WebviewWindow, height: f64, open: bool, dark: bool) -> Result<(), String> {
+    let (app, set) = (window.app_handle(), settings(window.app_handle()));
+    let ratio = zoom(&window, set.scale);
+    let size = LogicalSize::new(QUICK_WIDTH * ratio, height.clamp(60.0, 600.0) * ratio);
+    let run = || -> tauri::Result<()> {
+        if !open {
+            return window.set_size(size);
+        }
+        // 뒤가 흐리게 비친다. 색은 Windows 10에서만 쓰인다
+        let tint = if dark { Color(28, 28, 28, 190) } else { Color(255, 255, 255, 190) };
+        let _ = window.set_theme(match set.theme {
+            Theme::Auto => None,
+            Theme::Light => Some(tauri::Theme::Light),
+            Theme::Dark => Some(tauri::Theme::Dark),
+        });
+        let _ = window.set_effects(EffectsBuilder::new().effect(Effect::Acrylic).color(tint).build());
+        let here = app.cursor_position().and_then(|p| app.monitor_from_point(p.x, p.y)).ok().flatten();
+        if let Some(screen) = here.or(app.primary_monitor()?) {
+            let (area, k) = (screen.work_area(), screen.scale_factor());
+            let px = size.to_physical::<i32>(k);
+            let at = PhysicalPosition::new(area.position.x + (area.size.width as i32 - px.width) / 2, area.position.y + area.size.height as i32 / 5);
+            // 배율이 다른 모니터로 옮기면 크기가 바뀌므로 옮긴 뒤에 크기를 정하고 자리를 다시 맞춘다
+            window.set_position(at)?;
+            window.set_size(px)?;
+            window.set_position(at)?;
+        }
+        window.show()?;
+        window.set_focus()
+    };
+    run().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn quick_hide(window: WebviewWindow) {
+    let _ = window.hide();
+}
+
+/// 쓰던 내용을 달력의 편집 창으로 넘긴다
+#[tauri::command]
+async fn quick_more(window: WebviewWindow, event: Value) {
+    let _ = window.hide();
+    show(window.app_handle());
+    ask(window.app_handle(), Ask::Compose { event });
+}
+
 /// 화면 전체의 크기. 글자와 여백이 같은 비율로 줄어 서로의 자리는 그대로다.
-fn zoom(w: &tauri::WebviewWindow, scale: Scale) {
-    let _ = w.set_zoom(if scale == Scale::Small { 0.88 } else { 1.0 });
+fn zoom(w: &WebviewWindow, scale: Scale) -> f64 {
+    let ratio = if scale == Scale::Small { 0.88 } else { 1.0 };
+    let _ = w.set_zoom(ratio);
+    ratio
 }
 #[tauri::command]
 fn set_scale(app: AppHandle, scale: Scale) {
@@ -262,13 +382,15 @@ fn watch_reminders(app: AppHandle) {
 
 fn tray(app: &tauri::App) -> tauri::Result<()> {
     let item = |id: &str, name: &str| MenuItem::with_id(app, id, name, true, None::<&str>);
+    let line = PredefinedMenuItem::separator(app)?;
     let mut tray = TrayIconBuilder::new()
         .tooltip("캘린더")
-        .menu(&Menu::with_items(app, &[&item("open", "열기")?, &item("quick", "빠른 입력")?, &item("quit", "종료")?])?)
+        .menu(&Menu::with_items(app, &[&item("event", "일정 추가")?, &item("task", "할 일 추가")?, &line, &item("open", "캘린더 열기")?, &item("quit", "종료")?])?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id.as_ref() {
             "open" => show(app),
-            "quick" => quick(app),
+            "event" => quick(app, Kind::Event),
+            "task" => quick(app, Kind::Task),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -284,13 +406,8 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-fn quick(app: &AppHandle) {
-    show(app);
-    ask(app, Ask::Quick);
-}
-
 /// 화면보다 큰 창은 아래쪽 단추가 가려지므로 화면에 맞춘다. 배율이 높은 노트북에서 처음 열 때 생긴다.
-fn fit_screen(w: &tauri::WebviewWindow) -> tauri::Result<()> {
+fn fit_screen(w: &WebviewWindow) -> tauri::Result<()> {
     let Some(screen) = w.current_monitor()?.or(w.primary_monitor()?) else { return Ok(()) };
     let (area, size) = (screen.work_area().size, w.outer_size()?);
     if w.is_maximized()? || (size.width <= area.width && size.height <= area.height) {
@@ -312,13 +429,13 @@ fn main() {
             show(app);
         }))
         // 숨긴 상태는 기억하지 않는다. 제목 표시줄은 앱이 그리므로 예전 버전이 저장한 값도 쓰지 않는다
-        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::all() & !StateFlags::VISIBLE & !StateFlags::DECORATIONS).build())
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::all() & !StateFlags::VISIBLE & !StateFlags::DECORATIONS).with_denylist(&[QUICK]).build())
         .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _, e| {
                     if e.state() == ShortcutState::Pressed {
-                        quick(app);
+                        quick(app, Kind::Event);
                     }
                 })
                 .build(),
@@ -341,8 +458,28 @@ fn main() {
                 out.respond(res.body(body).expect("올바른 응답"));
             });
         })
-        .invoke_handler(tauri::generate_handler![call, share_call, pick_backup_dir, open_backup_dir, save_image, open_link, update_holidays, take_asks, apply_system, set_scale, snooze, test_alert])
+        .invoke_handler(tauri::generate_handler![call, take_quick, quick_show, quick_hide, quick_more, share_call, pick_backup_dir, open_backup_dir, save_image, open_link, update_holidays, take_asks, apply_system, set_scale, snooze, test_alert])
         .on_window_event(|w, e| {
+            if w.label() == QUICK {
+                match e {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = w.hide();
+                    }
+                    // 다른 곳을 누르면 닫는다. 쓰던 내용은 다시 열 때까지 남는다
+                    WindowEvent::Focused(false) => {
+                        let w = w.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(120));
+                            if !w.is_focused().unwrap_or(true) {
+                                let _ = w.hide();
+                            }
+                        });
+                    }
+                    _ => {}
+                }
+                return;
+            }
             // 창을 닫아도 트레이에 남아 알림을 계속한다
             if let WindowEvent::CloseRequested { api, .. } = e {
                 if settings(w.app_handle()).tray {
@@ -361,7 +498,7 @@ fn main() {
         })
         // 창을 만든 직후에는 크기를 알 수 없는 환경이 있어, 화면을 읽은 뒤에 한 번 더 맞춘다
         .on_page_load(|view, load| {
-            if load.event() == PageLoadEvent::Finished {
+            if load.event() == PageLoadEvent::Finished && view.label() == "main" {
                 if let Some(w) = view.get_webview_window("main") {
                     zoom(&w, settings(w.app_handle()).scale);
                     let _ = fit_screen(&w);
@@ -375,6 +512,7 @@ fn main() {
             ));
             app.manage(store.clone());
             app.manage(Asks::default());
+            app.manage(Quick::default());
             app.manage(Mutex::new(Reminder::default()));
             let handle = app.handle().clone();
             let to = handle.clone();

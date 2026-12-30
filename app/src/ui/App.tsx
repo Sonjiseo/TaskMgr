@@ -9,7 +9,7 @@ import { repeatName } from '../lib/repeat';
 import { accentOf, paletteOf, themeOf } from '../lib/themes';
 import type { Alert, Occurrence, Scope } from '../lib/types';
 import { moving } from '../motion';
-import { closePop, deleteEvent, dismissPop, go, HOUR, hush, jump, newEvent, redo, removeTask, reveal, say, setCategory, taskEvent, toggleFold, toggleSide, setView, start, undo, useApp, visibleDays, type View, usePalette } from '../state';
+import { closePop, compose, deleteEvent, dismissPop, go, HOUR, hush, jump, newEvent, redo, removeTask, reveal, say, setCategory, taskEvent, toggleFold, toggleSide, setView, start, undo, useApp, visibleDays, type View, usePalette } from '../state';
 import { Calendar } from './Calendar';
 import { cancelDrag, listen } from './drag';
 import { Editor } from './Editor';
@@ -190,7 +190,7 @@ const openAlert = (a: Alert) => {
 };
 /** 트레이, 전역 단축키, 알림에서 온 부탁. 쓰던 창이 열려 있으면 닫지 않는다. */
 function answer(a: Ask) {
-  if (a.kind === 'quick') { if (!document.querySelector('dialog[open]')) find(); }
+  if (a.kind === 'compose') { if (!document.querySelector('dialog[open]')) compose(a.event); else say('다른 창을 닫고 다시 추가하세요', { action: { name: '이어 쓰기', run: () => compose(a.event) } }, 15000); }
   else if (a.kind === 'open') { if (!document.querySelector('dialog[open]')) openAlert(a.alert); }
   else if (a.kind === 'notice') say(a.text, {}, 15000);
   else say(`${a.alert.title}, ${a.alert.text}`, { action: { name: '열기', run: () => openAlert(a.alert) }, also: { name: '5분 뒤 다시', run: () => void snooze(a.alert) } }, 60000);
@@ -244,7 +244,7 @@ function keys(e: KeyboardEvent) {
 }
 
 /** 설정을 CSS 변수로 옮긴다. */
-function useTokens() {
+export function useTokens() {
   const s = useApp((a) => a.settings), dark = useApp((a) => a.dark);
   const applied = useRef<string[]>([]);
   useLayoutEffect(() => {

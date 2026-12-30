@@ -1,6 +1,6 @@
 [package]
 name = "team-calendar"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 description = "사내 캘린더"
 publish = false
@@ -49,7 +49,7 @@ uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.9"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
 [dev-dependencies]
 tiny_http = "0.12"
