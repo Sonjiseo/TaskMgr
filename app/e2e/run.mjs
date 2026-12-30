@@ -884,9 +884,9 @@ test('구독: 친구를 맺고, 골라서 구독하고, 끝낸다', async ({ pag
   await you.share({ cmd: 'confirm', id: f.id });
   // 모두에게 공개한 것만 보이다가, 권한을 주면 하나 더 나타난다
   await page.waitForSelector('.cr:has-text("회의")', { timeout: 12000 });
-  assert.equal(await page.locator('.cr').count(), 1);
+  assert.equal(await page.locator('.cr:not(.all)').count(), 1);
   await you.share({ cmd: 'grant', friend: f.id, category: 'base', on: true });
-  await page.waitForSelector('.cr >> nth=1', { timeout: 12000 });
+  await page.waitForSelector('.cr >> nth=2', { timeout: 12000 });
   await page.click('.cr:has-text("회의") label');
   await page.waitForSelector('.cr:has-text("회의") .cp');
   await shot('share-friend');
@@ -1016,6 +1016,38 @@ test('사이드바: 묶음을 접고, 많아도 스크롤이 생기지 않는다
   await page.waitForTimeout(400);
   assert.equal(await page.locator('.peer').first().isVisible(), true);
 }, { width: 1360, height: 860 });
+
+test('구독: 친구가 공개하는 것을 모두 구독한다', async ({ page, open, peer, share, shot, until }) => {
+  const you = await peer('이몽룡');
+  await you.call({ cmd: 'create_event', event: { category_id: 'due', title: '보고 마감', start: '2027-01-07T10:00', end: '2027-01-07T11:00' } });
+  await you.share({ cmd: 'open', category: 'meet', who: 'all', level: 'title' });
+  await share({ cmd: 'setup', on: true, port: 48997, name: '성춘향' });
+  await share({ cmd: 'request', addr: you.addr });
+  const friend = async (s) => (await s({ cmd: 'state' })).friends[0];
+  await share({ cmd: 'confirm', id: (await friend(share)).id });
+  await you.share({ cmd: 'confirm', id: (await friend(you.share)).id });
+  await until(async () => { await share({ cmd: 'sync' }); assert.equal((await friend(share)).calendars.length, 1); });
+  await open();
+  await page.click('[aria-label="구독 추가와 친구 관리"]');
+  await page.click('.cr.all .ck');
+  await page.waitForFunction(() => [...document.querySelectorAll('.pc .ck')].every((e) => e.checked));
+  // 나중에 공개한 것도 고르지 않고 달력에 나온다
+  await you.share({ cmd: 'open', category: 'due', who: 'all', level: 'title' });
+  await until(async () => { await share({ cmd: 'sync' }); assert.equal((await friend(share)).calendars.filter((c) => c.sub).length, 2); });
+  await page.waitForFunction(() => document.querySelectorAll('.pc .ck:checked').length === 3, null, { timeout: 8000 });
+  await page.waitForTimeout(300);
+  await shot('share-every');
+  // 안내는 창 크기와 관계없이 대화창 아래쪽에 뜬다
+  for (const height of [900, 1300]) {
+    await page.setViewportSize({ width: 1360, height });
+    assert.equal(await page.evaluate(() => Math.round(document.querySelector('dialog.wide[open]').getBoundingClientRect().bottom - document.querySelector('#snack').getBoundingClientRect().bottom)), 16);
+  }
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.waitForSelector('#cal >> text=보고 마감', { state: 'attached', timeout: 8000 });
+  // 하나를 끊으면 꺼진다
+  await page.click('.cr:has-text("회의") .ck');
+  await page.waitForFunction(() => document.querySelectorAll('.pc .ck:checked').length === 1, null, { timeout: 8000 });
+}, { width: 1360, height: 900 });
 
 test('구독: 온 요청을 화면에서 확인하면 서로 이어진다', async ({ page, open, peer, share, port, shot, until }) => {
   const you = await peer('이몽룡');
@@ -1339,6 +1371,21 @@ test('작은 입력창: 달력 없이 일정과 할 일을 추가한다', async 
   await until(async () => { const e = (await load()).events; assert.deepEqual(e.map((x) => [x.title, x.start, x.category_id, x.location]), [['팀 회의', '2027-01-07T15:00', 'due', '3층']]); });
   await page.waitForSelector('.qi', { timeout: 3000 });
   assert.equal(await page.inputValue('.qi input'), '');
+  // 종일: 적은 내용을 따르고, 직접 바꿀 수도 있다
+  const whole = page.locator('.qf .ck'), when = () => page.innerText('.qf [role=status]');
+  await page.fill('.qi input', '내일 워크숍');
+  assert.equal(await whole.isChecked(), true);
+  await whole.click();
+  assert.match(await when(), /^내일, 1월 7일.*\d\d:\d0~\d\d:\d0$/);
+  await page.fill('.qi input', '내일 3시 워크숍');
+  assert.equal(await whole.isChecked(), false);
+  await whole.click();
+  assert.match(await when(), /^내일, 1월 7일.* 종일$/);
+  await shot('qa-whole');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.qd');
+  await until(async () => { const e = (await load()).events.find((x) => x.title === '워크숍'); assert.deepEqual([e.all_day, e.start, e.end], [true, '2027-01-07T00:00', '2027-01-08T00:00']); });
+  await page.waitForSelector('.qi', { timeout: 3000 });
   // 할 일로 바꾸어 넣는다
   await page.keyboard.press('ArrowDown');
   await page.keyboard.type('금요일까지 보고서 제출');

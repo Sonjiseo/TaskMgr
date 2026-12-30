@@ -217,6 +217,53 @@ fn 한_번_맺으면_서로_구독할_수_있고_보낸_것만_보인다() {
 }
 
 #[test]
+fn 모두_구독하면_나중에_공개한_것도_저절로_받는다() {
+    let (me, mut you) = (Pc::new("하"), Pc::new("거"));
+    for (title, c) in [("회의", "meet"), ("마감", "due"), ("개인", "base")] {
+        you.add(title, c, json!({}));
+    }
+    me.befriend(&you);
+    let every = |on: bool| me.cmd(json!({"cmd": "subscribe_all", "friend": me.friend()["id"], "on": on})).unwrap();
+    // 아직 공개한 것이 없어도 미리 켜 둘 수 있다
+    every(true);
+    assert_eq!(me.friend()["every"], true);
+    you.open("meet", "all", "title");
+    until("처음 공개", &me, || me.titles() == ["회의"]);
+    assert_eq!(me.friend()["calendars"][0]["fresh"], false);
+    you.open("due", "all", "title");
+    until("나중에 공개", &me, || me.titles() == ["마감", "회의"]);
+    // 다시 켜도 이어지고, 공개를 거두었다가 다시 공개해도 받는다
+    you.share = None;
+    you.boot();
+    you.open("due", "none", "title");
+    until("거두기", &me, || me.titles() == ["회의"]);
+    you.open("due", "all", "title");
+    until("다시 공개", &me, || me.titles() == ["마감", "회의"]);
+    // 하나를 끊으면 꺼지고, 끊은 것은 돌아오지 않는다
+    me.subscribe("due", false).unwrap();
+    assert_eq!(me.friend()["every"], false);
+    you.open("base", "all", "title");
+    until("목록만", &me, || me.offered().len() == 3);
+    assert_eq!(me.titles(), ["회의"]);
+    // 다시 켜면 모두 받고, 끄면 받던 것은 남는다
+    every(true);
+    until("모두", &me, || me.titles() == ["개인", "마감", "회의"]);
+    every(false);
+    assert_eq!((me.titles().len(), me.friend()["every"].as_bool()), (3, Some(false)));
+}
+
+#[test]
+fn 모두_구독이_없던_버전의_친구를_이어_쓴다() {
+    let (mut me, you) = (Pc::new("너"), Pc::new("더"));
+    you.open("meet", "all", "title");
+    me.befriend(&you);
+    me.share = None;
+    rusqlite::Connection::open(me.dir.join("share/share.db")).unwrap().execute_batch("ALTER TABLE friends DROP COLUMN every").unwrap();
+    me.boot();
+    assert_eq!((me.friend()["state"].as_str(), me.friend()["every"].as_bool()), (Some("on"), Some(false)));
+}
+
+#[test]
 fn 예전_버전의_공유_설정은_비우고_이름과_포트는_남긴다() {
     let mut pc = Pc::new("카");
     pc.share = None;

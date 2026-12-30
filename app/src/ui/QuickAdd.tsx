@@ -15,14 +15,16 @@ export function QuickAdd() {
   const categories = useApp((s) => s.categories), now = useApp((s) => s.now), dark = useApp((s) => s.dark);
   const [kind, setKind] = useState<QuickKind>('event');
   const [text, setText] = useState(''), [picked, setPicked] = useState<string | null>(null);
+  /** 직접 고른 종일 여부. 고르지 않았으면 적은 내용을 따른다 */
+  const [whole, setWhole] = useState<boolean | null>(null);
   const [done, setDone] = useState(''), [error, setError] = useState('');
   /** 부탁받은 횟수. 바뀔 때마다 창을 띄운다 */
   const [opened, setOpened] = useState(0);
   const box = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
-  const shown = useRef(0), busy = useRef(false), timer = useRef(0);
+  const shown = useRef(0), height = useRef(0), busy = useRef(false), timer = useRef(0);
   useTokens();
 
-  const reset = () => { clearTimeout(timer.current); setText(''); setPicked(null); setDone(''); setError(''); busy.current = false; };
+  const reset = () => { clearTimeout(timer.current); setText(''); setPicked(null); setWhole(null); setDone(''); setError(''); busy.current = false; };
   const hide = () => { quickHide(); reset(); };
   useEffect(() => onQuick((k) => {
     // 추가한 뒤에 다시 연 것이면 비우고, 쓰다가 닫은 것이면 이어 쓰게 한다
@@ -34,8 +36,10 @@ export function QuickAdd() {
   const q = useMemo((): Quick => {
     const read = parseQuick(text, now, categories);
     // 시각을 적지 않은 일정은 가장 가까운 30분 단위에 놓는다. 미리 보이므로 고쳐 쓸 수 있다
-    return kind === 'event' && !read.timed ? { ...read, timed: true, start: slot(), end: slot() + 60 } : read;
-  }, [text, now, categories, kind]);
+    if (kind === 'task') return read;
+    if (whole ?? (read.timed && read.start === null)) return { ...read, timed: true, start: null, end: 0 };
+    return read.start === null ? { ...read, timed: true, last: read.day, start: slot(), end: slot() + 60 } : read;
+  }, [text, now, categories, kind, whole]);
   const today = dayOf(now);
   const usual = !categories.length ? '' : kind === 'task' ? todoCategory() : blank(today, 0, 60).category_id;
   const category_id = picked ?? q.category_id ?? usual;
@@ -44,12 +48,13 @@ export function QuickAdd() {
 
   useLayoutEffect(() => {
     if (!opened) return;
-    const open = shown.current !== opened;
+    const open = shown.current !== opened, tall = box.current!.offsetHeight;
     shown.current = opened;
-    quickShow(box.current!.offsetHeight, open, dark);
+    if (open || tall !== height.current) quickShow(tall, open, dark);
+    height.current = tall;
     if (!done) input.current?.focus();
     if (open) input.current?.select();
-  }, [opened, categories, done, error, dark]);
+  }, [opened, categories, done, error, dark, what, kind]);
 
   const event = () => quickEvent({ ...q, category_id }, blank(today, slot(), slot() + 60));
   const save = async () => {
@@ -83,7 +88,9 @@ export function QuickAdd() {
             <input ref={input} aria-label={kind === 'task' ? '할 일 추가' : '일정 추가'} placeholder={HINT[kind]} value={text} autoComplete="off" spellCheck={false}
               onChange={(e) => {
                 // `#회의`처럼 새로 적은 카테고리가 앞서 누른 것보다 우선한다
-                if (parseQuick(e.target.value, now, categories).category_id !== q.category_id) setPicked(null);
+                const was = parseQuick(text, now, categories), is = parseQuick(e.target.value, now, categories);
+                if (is.category_id !== was.category_id) setPicked(null);
+                if ((is.start === null) !== (was.start === null)) setWhole(null);
                 setText(e.target.value);
               }}
               onKeyDown={(e) => {
@@ -97,6 +104,7 @@ export function QuickAdd() {
           </div>
           <div className="qf">
             {error ? <span role="alert" className="bad">{error}</span> : <span role="status">{what}</span>}
+            {kind === 'event' && <label className="chk"><input type="checkbox" className="ck" checked={q.start === null} onChange={(e) => { setWhole(e.target.checked); input.current?.focus(); }} />종일</label>}
             {kind === 'event' && <button type="button" className="btn" disabled={!categories.length} onClick={more}>자세히</button>}
             <button className="btn k" disabled={!ok}>추가</button>
           </div>

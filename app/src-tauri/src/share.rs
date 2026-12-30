@@ -67,7 +67,9 @@ CREATE TABLE IF NOT EXISTS friends(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, addr TEXT NOT NULL, host TEXT NOT NULL, fingerprint TEXT NOT NULL,
   token TEXT NOT NULL, their_hash TEXT NOT NULL UNIQUE, code TEXT NOT NULL, asked INTEGER NOT NULL, asked_at INTEGER NOT NULL,
   ok INTEGER NOT NULL DEFAULT 0, linked INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0,
-  seen_at INTEGER, synced_at INTEGER, error TEXT, tag TEXT, feed TEXT, known TEXT NOT NULL DEFAULT '[]');
+  seen_at INTEGER, synced_at INTEGER, error TEXT, tag TEXT, feed TEXT, known TEXT NOT NULL DEFAULT '[]',
+  -- 새로 공개하는 카테고리까지 모두 구독
+  every INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS open(category TEXT PRIMARY KEY, who TEXT NOT NULL, level TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS grants(
   friend TEXT NOT NULL REFERENCES friends(id) ON DELETE CASCADE, category TEXT NOT NULL, PRIMARY KEY(friend, category));
@@ -158,6 +160,8 @@ pub enum Command {
     /// 일부 공개한 카테고리를 이 친구에게 보여줄지 정한다
     Grant { friend: String, category: String, on: bool },
     Subscribe { friend: String, calendar: String, on: bool },
+    /// 이 친구가 공개하는 것을 모두 구독한다. 켜 두면 나중에 공개하는 것도 저절로 구독한다
+    SubscribeAll { friend: String, on: bool },
     SetSub { friend: String, calendar: String, color: String, visible: bool },
     /// 새로 공개된 카테고리를 보았다
     Seen,
@@ -277,6 +281,9 @@ impl Book {
             db.execute_batch(OLD)?;
         }
         db.execute_batch(SCHEMA)?;
+        if db.query_row("SELECT count(*) FROM pragma_table_info('friends') WHERE name = 'every'", [], |r| r.get::<_, i64>(0))? == 0 {
+            db.execute_batch("ALTER TABLE friends ADD COLUMN every INTEGER NOT NULL DEFAULT 0")?;
+        }
         let feeds = db
             .prepare("SELECT id, feed FROM friends WHERE feed IS NOT NULL")?
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
@@ -342,7 +349,7 @@ impl Book {
     }
     fn friends(&self) -> Result<Vec<Value>> {
         let mut st = self.db.prepare_cached(
-            "SELECT id, name, addr, code, asked, asked_at, ok, linked, ended, seen_at, synced_at, error, known FROM friends ORDER BY ok, ended, name, rowid",
+            "SELECT id, name, addr, code, asked, asked_at, ok, linked, ended, seen_at, synced_at, error, known, every FROM friends ORDER BY ok, ended, name, rowid",
         )?;
         let mut rows = st
             .query_map([], |r| {
@@ -350,7 +357,7 @@ impl Book {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(12)?, json!({
                     "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "addr": r.get::<_, String>(2)?, "code": r.get::<_, String>(3)?,
                     "asked": r.get::<_, bool>(4)?, "asked_at": r.get::<_, i64>(5)?, "state": state, "seen_at": r.get::<_, Option<i64>>(9)?,
-                    "synced_at": r.get::<_, Option<i64>>(10)?, "error": r.get::<_, Option<String>>(11)?,
+                    "synced_at": r.get::<_, Option<i64>>(10)?, "error": r.get::<_, Option<String>>(11)?, "every": r.get::<_, bool>(13)?,
                 })))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -377,6 +384,20 @@ impl Book {
         let mut st = self.db.prepare_cached("SELECT calendar, color, visible FROM subs WHERE friend = ?1")?;
         let rows = st.query_map([friend], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    /// 이미 구독했으면 그대로 둔다
+    fn subscribe(&self, friend: &str, calendar: &str) -> Result<bool> {
+        let n = self.db.query_row("SELECT count(*) FROM subs", [], |r| r.get::<_, i64>(0))? as usize;
+        Ok(self.db.execute("INSERT OR IGNORE INTO subs(friend, calendar, color) VALUES (?1, ?2, ?3)", [friend, calendar, COLORS[n % COLORS.len()]])? > 0)
+    }
+    /// 모두 구독하기로 한 친구면 아직 구독하지 않은 것을 구독한다. 새로 구독한 것이 있으면 `true`
+    fn subscribe_every(&self, friend: &str) -> Result<bool> {
+        let every = self.db.query_row("SELECT every FROM friends WHERE id = ?1", [friend], |r| r.get(0)).optional()?.unwrap_or(false);
+        let mut added = false;
+        for c in self.feeds.get(friend).filter(|_| every).map_or(&[][..], |f| &f.calendars) {
+            added |= self.subscribe(friend, &c.id)?;
+        }
+        Ok(added)
     }
     /// 화면에 보일 구독 일정과, 그 주인의 ID와 이름, 카테고리 이름
     fn shown(&self) -> Result<Vec<(&Sent, String, String, String)>> {
@@ -608,9 +629,10 @@ impl Share {
                     if !b.feeds.get(&friend).is_some_and(|f| f.calendars.iter().any(|c| c.id == calendar)) {
                         return Err("더 이상 공개되지 않는 캘린더입니다".into());
                     }
-                    let n = b.db.query_row("SELECT count(*) FROM subs", [], |r| r.get::<_, i64>(0)).map_err(text)? as usize;
-                    b.db.execute("INSERT OR IGNORE INTO subs(friend, calendar, color) VALUES (?1, ?2, ?3)", [&friend, &calendar, COLORS[n % COLORS.len()]]).map_err(text)?;
+                    b.subscribe(&friend, &calendar).map_err(text)?;
                 } else {
+                    // 하나를 끊으면 모두 구독하는 것이 아니다. 끊은 것이 저절로 돌아오지 않게 한다
+                    b.db.execute("UPDATE friends SET every = 0 WHERE id = ?1", [&friend]).map_err(text)?;
                     b.db.execute("DELETE FROM subs WHERE friend = ?1 AND calendar = ?2", [&friend, &calendar]).map_err(text)?;
                     // 상대가 꺼져 있어도 받은 사본은 바로 지운다
                     if let Some(f) = b.feeds.get(&friend) {
@@ -621,6 +643,16 @@ impl Share {
                 }
                 drop(b);
                 i.sweep_images();
+                i.bump();
+                i.wake.notify_one();
+                Value::Null
+            }
+            Command::SubscribeAll { friend, on } => {
+                {
+                    let b = lock(&i.book);
+                    b.db.execute("UPDATE friends SET every = ?2 WHERE id = ?1", params![friend, on]).map_err(text)?;
+                    b.subscribe_every(&friend).map_err(text)?;
+                }
                 i.bump();
                 i.wake.notify_one();
                 Value::Null
@@ -842,6 +874,10 @@ impl Inner {
                     }
                     if !b.keep(&t.id, feed, Some(&tag)).map_err(text)? {
                         return Ok(());
+                    }
+                    // 새로 구독한 것의 일정은 아직 받지 않았으므로 바로 다시 받는다
+                    if b.subscribe_every(&t.id).map_err(text)? {
+                        self.wake.notify_one();
                     }
                 }
                 done()?;

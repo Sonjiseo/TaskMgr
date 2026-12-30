@@ -36,6 +36,8 @@ export type Who = 'none' | 'some' | 'all';
 /** 친구가 나에게 공개한 카테고리 */
 export interface SharedCalendar { id: string; name: string; level: Level; fresh: boolean; sub: { color: string; visible: boolean } | null }
 export interface Friend {
+  /** 새로 공개하는 캘린더까지 모두 구독 */
+  every: boolean;
   id: string; name: string; addr: string; code: string;
   /** 상대가 먼저 요청했는지 */
   asked: boolean; asked_at: number;
@@ -57,6 +59,7 @@ export type ShareCommand =
   | { cmd: 'rename_friend'; id: string; name: string }
   | { cmd: 'open'; category: string; who: Who; level: Level }
   | { cmd: 'grant'; friend: string; category: string; on: boolean }
+  | { cmd: 'subscribe_all'; friend: string; on: boolean }
   | { cmd: 'subscribe'; friend: string; calendar: string; on: boolean }
   | { cmd: 'set_sub'; friend: string; calendar: string; color: string; visible: boolean }
   | { cmd: 'copy'; owner: string; id: string; date: Day; category_id: string };

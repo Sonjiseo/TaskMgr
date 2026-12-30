@@ -110,7 +110,7 @@ function Side() {
       ))}</Fold>
       <Subs />
       <Welcome />
-      <button className="row lnk" style={{ marginTop: 12 }} onClick={openReport}><Icon name="sum" size={18} />주간보고</button>
+      <button className="row lnk" style={{ marginTop: 12 }} onClick={openReport}><Icon name="sum" size={18} />일정요약</button>
       <button className="row lnk" onClick={() => useApp.setState({ tab: 'bin' })}>
         <Icon name="bin" size={18} />삭제된 일정{trash > 0 && ` ${trash}개`}
       </button>
@@ -143,7 +143,7 @@ function AskScope() {
 }
 
 const KEYS: [string, [string, string][]][] = [
-  ['달력', [['N', '새 일정'], ['T', '오늘'], ['← →', '이전, 다음'], ['M W D L', '월, 주, 일, 목록'], ['B', '사이드바 접기'], ['K', '할 일'], ['R', '주간보고'], ['Ctrl K', '검색, 빠른 입력'], ['Ctrl Z', '되돌리기'], ['Ctrl Y', '다시 하기'], ['↑ ↓', '일정 사이 이동'], ['Enter', '일정 열기'], ['Delete', '일정 삭제']]],
+  ['달력', [['N', '새 일정'], ['T', '오늘'], ['← →', '이전, 다음'], ['M W D L', '월, 주, 일, 목록'], ['B', '사이드바 접기'], ['K', '할 일'], ['R', '일정요약'], ['Ctrl K', '검색, 빠른 입력'], ['Ctrl Z', '되돌리기'], ['Ctrl Y', '다시 하기'], ['↑ ↓', '일정 사이 이동'], ['Enter', '일정 열기'], ['Delete', '일정 삭제']]],
   ['본문', [['Ctrl B I U', '굵게, 기울임, 밑줄'], ['Alt T', '지금 시각'], ['Ctrl V', '캡처 붙여넣기'], ['Ctrl 클릭', '링크 열기'], ['# 빈칸', '제목'], ['- 빈칸', '목록'], ['[ ] 빈칸', '체크리스트'], ['```plantuml', '다이어그램']]],
 ];
 function Help() {

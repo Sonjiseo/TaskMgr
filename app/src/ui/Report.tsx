@@ -115,7 +115,7 @@ function Body() {
   const days = [...new Set(list.map((e) => e.day))];
   return (
     <>
-      <div className="dh2"><h2>주간보고</h2><button className="ib" aria-label="닫기" onClick={close}><Icon name="x" /></button></div>
+      <div className="dh2"><h2>일정요약</h2><button className="ib" aria-label="닫기" onClick={close}><Icon name="x" /></button></div>
       <div className="rp">
         <div className="pickr">
           <div className="wkp">
@@ -179,5 +179,5 @@ export function Report() {
   // 다시 열 때마다 새 일정으로 만든다. 닫히는 동안에는 내용을 남긴다
   const [key, setKey] = useState(0);
   useEffect(() => { if (open) setKey((k) => k + 1); }, [open]);
-  return <Modal open={open} label="주간보고" className="wide report" onClose={close}>{key > 0 && <Body key={key} />}</Modal>;
+  return <Modal open={open} label="일정요약" className="wide report" onClose={close}>{key > 0 && <Body key={key} />}</Modal>;
 }

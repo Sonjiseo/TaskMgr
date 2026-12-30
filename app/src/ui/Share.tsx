@@ -120,6 +120,8 @@ function FriendCard({ f }: { f: Friend }) {
       {f.state === 'ended' ? <p className="sm">상대가 친구를 끊어 받은 일정을 지웠습니다</p> : f.state === 'wait' ? <><p className="sm">{f.name} 님이 번호를 확인하면 이어집니다</p>{code}</> : (
         <>
           <h5>구독할 캘린더 {f.synced_at && <small>{ago(f.synced_at)} 확인</small>}</h5>
+          <div className="cr all"><label><input type="checkbox" className="ck" checked={f.every} onChange={(e) => void shareChange({ cmd: 'subscribe_all', friend: f.id, on: e.target.checked }, e.target.checked ? `${f.name} 님의 캘린더를 모두 구독합니다` : '이제 새로 공개하는 캘린더는 직접 고릅니다')} />
+            <b>모두 구독</b><small>새로 공개하는 것도 자동으로</small></label></div>
           {f.calendars.length ? <div>{f.calendars.map((c) => <CalendarRow key={c.id} f={f} c={c} />)}</div> : <p className="sm">{f.synced_at ? '공개된 캘린더가 없습니다' : '아직 받지 못했습니다. 친구의 앱에서 접속 허용이 켜져 있어야 합니다'}</p>}
           <h5>내가 공개한 캘린더</h5>
           {some.length > 0 && (
