@@ -18,7 +18,9 @@ const server = spawn('npx', ['vite'], { stdio: 'ignore', detached: true });
 const dir = mkdtempSync(join(tmpdir(), 'team-calendar-e2e-'));
 const browser = await chromium.launch();
 // 준비하다 멈춰도 개발 서버를 남기지 않는다
-process.on('exit', () => { try { process.kill(-server.pid); } catch { /* 이미 끝남 */ } });
+const apis = [];
+process.on('exit', () => { apis.forEach((a) => a.kill()); try { process.kill(-server.pid); } catch { /* 이미 끝남 */ } });
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(1));
 const wait = async (url) => {
   for (let i = 0; i < 100; i++) {
     try { await fetch(url); return; } catch { await new Promise((r) => setTimeout(r, 100)); }
@@ -43,6 +45,7 @@ const test = (name, run, view = { width: 1360, height: 860 }, expected) => tests
 async function one({ name, run, view, expected }) {
   const p = ++port;
   const api = spawn('src-tauri/target/debug/examples/dev_server', [join(dir, String(p)), String(p)], { stdio: 'ignore' });
+  apis.push(api);
   const url = `http://127.0.0.1:${p}`;
   const errors = [], peers = [];
   let page;
@@ -56,6 +59,7 @@ async function one({ name, run, view, expected }) {
   const peer = async (name) => {
     const q = ++port, base = `http://127.0.0.1:${q}`;
     peers.push(spawn('src-tauri/target/debug/examples/dev_server', [join(dir, String(q)), String(q)], { stdio: 'ignore' }));
+    apis.push(peers.at(-1));
     await wait(base);
     const send = caller(base);
     await send({ cmd: 'setup', on: true, port: q + 1000, name }, '/share');
@@ -914,7 +918,8 @@ test('구독: 친구를 맺고, 골라서 구독하고, 끝낸다', async ({ pag
   // 상대가 끊으면 사라진다
   await you.share({ cmd: 'remove_friend', id: f.id });
   await share({ cmd: 'sync' });
-  await until(async () => assert.equal(await page.locator('.peer, #cal .ev.own').count(), 0));
+  // 화면은 3초마다 공유 상태를 읽는다
+  await page.waitForFunction(() => !document.querySelector('.peer, #cal .ev.own'), null, { timeout: 8000 });
   assert.equal((await share({ cmd: 'state' })).friends[0].state, 'ended');
 }, { width: 1360, height: 900 });
 
@@ -1028,6 +1033,213 @@ for (const [w, h] of [[1360, 860], [1000, 700], [760, 700], [480, 640]]) for (co
     assert.deepEqual(bad, []);
   }, { width: Math.round(w / zoom), height: Math.round(h / zoom), zoom });
 }
+
+test('쓰던 새 일정을 이어 쓰고, 빈 곳을 누르면 닫기만 한다', async ({ page, open, spot, same, add, shot }) => {
+  await add('기존', '06T10:00', '06T11:00');
+  await open();
+  const at = async (d, h) => { const p = await spot(d, h); await page.mouse.click(p.x, p.y); await page.waitForTimeout(250); };
+  await at('2027-01-09', 13);
+  await page.keyboard.type('중요한 회의');
+  await at('2027-01-04', 15);
+  assert.equal(await page.locator('.pop:not([hidden])').count(), 0);
+  await shot('draft');
+  await page.click('#snack >> text=이어 쓰기');
+  await page.waitForSelector('.pop:not([hidden]) .big');
+  assert.equal(await page.inputValue('.pop .big'), '중요한 회의');
+  await page.keyboard.press('Escape');
+  await page.click('#snack >> text=이어 쓰기');
+  await page.waitForTimeout(250);
+  await page.keyboard.press('Enter');
+  await same(['01-06T10:00~01-06T11:00 기존', '01-09T13:00~01-09T14:00 중요한 회의']);
+  // 아무것도 쓰지 않았으면 말없이 닫는다
+  await page.waitForTimeout(6500);
+  await at('2027-01-05', 13);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('#snack:not([hidden])').count(), 0);
+  // 미리보기를 닫는 누르기는 새 일정을 만들지 않는다
+  await page.click('.tb >> text=기존');
+  await page.waitForTimeout(250);
+  await at('2027-01-04', 15);
+  assert.equal(await page.locator('.pop:not([hidden])').count(), 0);
+  await at('2027-01-04', 15);
+  assert.equal(await page.locator('.pop:not([hidden]) .big').count(), 1);
+});
+
+test('종일 칸과 시간표를 오가고, 여러 날을 끌어 만든다', async ({ page, open, spot, drag, center, same, add, shot }) => {
+  await add('회의', '06T10:00', '06T11:00');
+  await add('이틀', '04T00:00', '06T00:00', { all_day: true });
+  await open();
+  const ad = (d) => center(`[data-ad="${d}"]`);
+  await drag(await center('.tb >> text=회의'), await ad('2027-01-07'));
+  await same(['01-04T00:00~01-06T00:00 이틀', '01-07T00:00~01-08T00:00 회의']);
+  await drag(await center('.chip:has-text("회의")'), await spot('2027-01-08', 14));
+  await same(['01-04T00:00~01-06T00:00 이틀', '01-08T14:00~01-08T15:00 회의']);
+  // 여러 날은 날짜만 옮긴다
+  await drag(await center('.chip:has-text("이틀")'), await spot('2027-01-08', 14));
+  await page.waitForTimeout(400);
+  assert.ok(await page.locator('.chip:has-text("이틀")').count());
+  await page.keyboard.press('Control+z');
+  await same(['01-04T00:00~01-06T00:00 이틀', '01-08T14:00~01-08T15:00 회의']);
+  await drag(await ad('2027-01-10'), await ad('2027-01-08'), () => shot('span-week'));
+  await page.waitForSelector('.pop:not([hidden]) [aria-label="마지막 날짜"]');
+  await page.keyboard.type('출장');
+  await shot('span-pop');
+  await page.keyboard.press('Enter');
+  await same(['01-04T00:00~01-06T00:00 이틀', '01-08T00:00~01-11T00:00 출장', '01-08T14:00~01-08T15:00 회의']);
+  await page.waitForTimeout(400);
+  await page.keyboard.press('m');
+  await page.waitForTimeout(600);
+  await drag(await center('[data-cell="2027-01-19"]'), await center('[data-cell="2027-01-26"]'), () => shot('span-month'));
+  await page.waitForTimeout(300);
+  await page.keyboard.type('휴가');
+  await page.keyboard.press('Enter');
+  await same(['01-19T00:00~01-27T00:00 휴가'], '2027-01-19', '2027-02-01');
+});
+
+test('메뉴, 복제, 자판으로 옮기고 지우고 다시 하기', async ({ page, open, add, same, events, shot, until }) => {
+  await add('가', '06T09:00', '06T10:00');
+  await add('나', '06T14:00', '06T15:00');
+  await add('다', '08T10:00', '08T11:00');
+  await open();
+  const now = () => page.evaluate(() => document.activeElement.querySelector('b')?.textContent);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await now(), '나');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await now(), '가');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await now(), '다');
+  await page.keyboard.press('Delete');
+  await same(['01-06T09:00~01-06T10:00 가', '01-06T14:00~01-06T15:00 나']);
+  await page.keyboard.press('Control+z');
+  await until(async () => assert.equal((await events()).length, 3));
+  await page.keyboard.press('Control+y');
+  await same(['01-06T09:00~01-06T10:00 가', '01-06T14:00~01-06T15:00 나']);
+  await page.waitForTimeout(400);
+  await page.click('.tb >> text=나', { button: 'right' });
+  await page.waitForSelector('.mnu');
+  await shot('menu');
+  await page.click('.mnu [aria-label="마감"]');
+  await page.waitForTimeout(400);
+  await page.click('.tb >> text=나', { button: 'right' });
+  assert.equal(await page.getAttribute('.mnu [aria-label="마감"]', 'aria-checked'), 'true');
+  // 복제는 날짜부터 고른다
+  await page.click('.mnu >> text=복제');
+  await page.waitForTimeout(300);
+  await shot('copy');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('1/7');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(100);
+  if (await page.locator('.pop:not([hidden])').count()) await page.click('.pop >> text=저장');
+  await same(['01-06T09:00~01-06T10:00 가', '01-06T14:00~01-06T15:00 나', '01-07T14:00~01-07T15:00 나']);
+  await page.waitForTimeout(300);
+  await page.locator('.tb >> text=가').first().click({ button: 'right' });
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.mnu').count(), 0);
+  await page.click('[data-col="2027-01-05"]', { button: 'right', position: { x: 40, y: 56 * 13 + 5 } });
+  await page.click('.mnu >> text=새 일정');
+  await page.keyboard.type('빈 곳에서');
+  await page.keyboard.press('Enter');
+  await until(async () => assert.ok((await events())[0] === '01-05T13:00~01-05T14:00 빈 곳에서'));
+});
+
+test('반복을 직접 정하고, 주차와 첫 안내를 보인다', async ({ page, open, call, shot, until }) => {
+  await open();
+  assert.equal(await page.innerText('#title'), '2027년 1월 1주차');
+  await shot('welcome');
+  await page.click('[aria-label="1월 3주차 보기"]');
+  await page.waitForTimeout(500);
+  assert.equal(await page.innerText('#title'), '2027년 1월 3주차');
+  await page.keyboard.press('t');
+  await page.waitForTimeout(500);
+  await page.click('.wel >> text=첫 일정 만들기');
+  await page.keyboard.type('스탠드업');
+  await page.click('.pop >> text=자세히');
+  await page.waitForTimeout(500);
+  // 넓은 창에서는 반복, 카테고리, 알림이 두 줄 안에 들어간다
+  await shot('edit');
+  const lines = await page.locator('.sheet .f').evaluate((e) => e.getBoundingClientRect().height);
+  assert.ok(lines < 100, `${lines}px`);
+  await choose(page, '#ed-rule', '직접 정하기');
+  await page.click('[aria-label="화요일"]');
+  await page.click('[aria-label="목요일"]');
+  await page.click('[aria-label="수요일"]');
+  await page.fill('[aria-label="반복 간격"]', '2');
+  await page.waitForSelector('text=첫 일정은 1월 7일 (목)입니다');
+  await shot('repeat');
+  await page.click('.sheet >> text=저장');
+  const starts = async () => (await call({ cmd: 'load', from: '2027-01-01', to: '2027-02-10' })).events.map((e) => e.start.slice(5, 10)).join(' ');
+  await until(async () => assert.equal(await starts(), '01-07 01-19 01-21 02-02 02-04'));
+  await page.waitForSelector('.wel', { state: 'detached' });
+  // 다시 열면 고른 대로 보인다
+  await page.waitForTimeout(400);
+  await page.click('.tb >> text=스탠드업');
+  await page.waitForSelector('.pop:has-text("2주마다 화·목요일")');
+  await page.click('.pop >> text=편집');
+  await page.waitForTimeout(500);
+  assert.equal(await page.getAttribute('[aria-label="목요일"]', 'aria-pressed'), 'true');
+  await choose(page, '[aria-label^="반복 단위"]', '개월');
+  await page.fill('[aria-label="반복 간격"]', '1');
+  await choose(page, '[aria-label^="반복할 날"]', '말일');
+  await page.waitForSelector('text=첫 일정은 1월 31일 (일)입니다');
+  await shot('repeat-month');
+  await page.keyboard.press('Escape');
+});
+
+test('할 일 메뉴와 삭제, 빈 목록, 쓰던 할 일', async ({ page, open, call, shot, until }) => {
+  await call({ cmd: 'add_task', task: { id: '', category_id: 'todo', title: '견적서', body: '', due: null, start: null, minutes: 30, done_at: null, remind: null } });
+  const s = (await call({ cmd: 'load', from: '2027-01-01', to: '2027-01-02' })).settings;
+  await call({ cmd: 'set_settings', settings: { ...s, theme: 'dark', scale: 'small' } });
+  await open();
+  await page.keyboard.press('k');
+  await page.waitForTimeout(500);
+  await page.click('[data-task]', { button: 'right' });
+  await shot('menu-task');
+  await page.click('.mnu >> text=편집');
+  await page.waitForTimeout(300);
+  await page.fill('.pop .big', '견적서 2차');
+  await page.keyboard.press('Escape');
+  await page.click('#snack >> text=이어 쓰기');
+  await page.waitForTimeout(300);
+  assert.equal(await page.inputValue('.pop .big'), '견적서 2차');
+  await page.click('.pop >> text=저장');
+  const titles = async () => (await call({ cmd: 'load', from: '2027-01-01', to: '2027-01-02' })).tasks.map((t) => t.title).join();
+  await until(async () => assert.equal(await titles(), '견적서 2차'));
+  await page.waitForTimeout(400);
+  await page.locator('[data-task] button').first().focus();
+  await page.keyboard.press('Delete');
+  await until(async () => assert.equal(await titles(), ''));
+  await page.keyboard.press('l');
+  await page.waitForTimeout(500);
+  await shot('list-empty');
+  await page.click('.li >> text=한 줄로 입력');
+  await page.waitForTimeout(300);
+  await page.keyboard.type('매월 마지막 금요일 3시 정산');
+  await page.waitForSelector('text=매월 마지막 금요일');
+  await shot('quick-rule');
+  assert.equal(await page.locator('.find #snack:not([hidden])').evaluateAll((l) => l.filter((e) => getComputedStyle(e).position !== 'static').length), 0);
+});
+
+test('좁은 창의 새 화면들', async ({ page, open, add, shot }) => {
+  await add('회의', '06T10:00', '06T11:00');
+  await open();
+  await page.keyboard.press('w');
+  await page.waitForTimeout(500);
+  await shot('narrow-week');
+  await page.locator('.tb').first().click({ button: 'right' });
+  await page.waitForTimeout(300);
+  await shot('narrow-menu');
+  await page.click('.mnu >> text=편집');
+  await page.waitForTimeout(500);
+  await shot('narrow-edit');
+  await choose(page, '#ed-rule', '직접 정하기');
+  await page.waitForTimeout(300);
+  await shot('narrow-repeat');
+  const over = await page.evaluate(() => { const s = document.querySelector('.sheet .scr') ?? document.querySelector('.sheet'); return s.scrollWidth - s.clientWidth; });
+  assert.ok(over <= 0, `가로로 ${over}px 넘침`);
+}, { width: 400, height: 760 });
 
 test('사이드바를 접고 편다', async ({ page, open, shot }) => {
   await open();

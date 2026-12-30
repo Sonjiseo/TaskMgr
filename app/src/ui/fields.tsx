@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { addDays, addMonths, clock, dayLabel, daysFrom, dayOf, dayText, hoursText, minutesOf, monthStart, parseDay, parseTime, parts, wall, WEEKDAYS, weekStart, type Day } from '../lib/dates';
+import { addDays, addMonths, clock, dayLabel, daysFrom, dayOf, dayText, hoursText, minutesOf, monthStart, parseDay, parseTime, parts, wall, WEEKDAYS, weekName, weekStart, type Day } from '../lib/dates';
 import { animate } from '../motion';
 import { useApp, useHoliday } from '../state';
-import { Icon } from './parts';
+import { Icon, type IconName } from './parts';
 
 /**
  * 입력칸 아래에 뜨는 판. 브라우저의 popover로 띄워 대화상자 위에도 보이고 잘리지 않는다.
@@ -32,7 +32,7 @@ export function Drop({ anchor, children, ...rest }: { anchor: React.RefObject<HT
 }
 
 /** 한 달 달력 */
-export function MonthGrid({ at, onPick, mark }: { at: Day; onPick: (d: Day) => void; mark: (d: Day) => string }) {
+export function MonthGrid({ at, onPick, mark, onWeek }: { at: Day; onPick: (d: Day) => void; mark: (d: Day) => string; /** 주면 줄마다 주차를 보인다 */ onWeek?: (first: Day) => void }) {
   const first = useApp((s) => s.settings.first_day), now = useApp((s) => dayOf(s.now));
   const [month, setMonth] = useState(monthStart(at)), holiday = useHoliday();
   const grid = useRef<HTMLDivElement>(null);
@@ -51,12 +51,14 @@ export function MonthGrid({ at, onPick, mark }: { at: Day; onPick: (d: Day) => v
           <button type="button" className="ib" aria-label="다음 달" onClick={() => turn(1)}><Icon name="right" size={17} /></button>
         </span>
       </div>
-      <div className="mini" ref={grid}>
+      <div className={`mini${onWeek ? ' wks' : ''}`} ref={grid}>
+        {onWeek && <i>주</i>}
         {Array.from({ length: 7 }, (_, i) => <i key={i}>{WEEKDAYS[(first + i) % 7]}</i>)}
-        {daysFrom(weekStart(month, first), 42).map((d) => (
+        {daysFrom(weekStart(month, first), 42).flatMap((d, i) => [
+          onWeek && i % 7 === 0 && <button key={`w${d}`} type="button" className="wn" aria-label={`${weekName(d)} 보기`} title={weekName(d)} onClick={() => onWeek(d)}>{weekName(d).match(/(\d)주/)![1]}</button>,
           <button key={d} type="button" aria-label={[dayLabel(d), holiday(d)].filter(Boolean).join(' ')} title={holiday(d)} onClick={() => onPick(d)}
-            className={`${d.slice(0, 7) !== month.slice(0, 7) ? 'out ' : ''}${mark(d)}${d === now ? ' today' : ''}${holiday(d) ? ' hd1' : ''}`}>{parts(d).d}</button>
-        ))}
+            className={`${d.slice(0, 7) !== month.slice(0, 7) ? 'out ' : ''}${mark(d)}${d === now ? ' today' : ''}${holiday(d) ? ' hd1' : ''}`}>{parts(d).d}</button>,
+        ])}
       </div>
     </>
   );
@@ -157,8 +159,9 @@ export function TimeField({ value, onChange, label, from, className = 'in' }: { 
 }
 
 export interface Choice<T> { value: T; name: string; color?: string; note?: string }
-export function Select<T extends string | number>({ value, options, onPick, label, id, holder, className = 'in' }: {
-  value: T | null; options: Choice<T>[]; onPick: (v: T) => void; label?: string; id?: string;
+export function Select<T extends string | number>({ value, options, onPick, label, id, holder, icon, className = 'in' }: {
+  /** 이름표 없이 놓을 때 무엇을 고르는 칸인지 알려 준다 */
+  icon?: IconName; value: T | null; options: Choice<T>[]; onPick: (v: T) => void; label?: string; id?: string;
   /** 고른 것이 없을 때 보이는 글자 */
   holder?: string; className?: string;
 }) {
@@ -190,7 +193,7 @@ export function Select<T extends string | number>({ value, options, onPick, labe
     <span className="fd sel">
       <button ref={ref} id={id} type="button" className={className} role="combobox" aria-expanded={open} aria-label={label && `${label}: ${now?.name ?? holder ?? ''}`}
         onClick={() => setAt(open ? null : Math.max(0, options.findIndex((o) => o.value === value)))} onKeyDown={key} onBlur={() => setAt(null)}>
-        {dot(now)}<span className={now ? undefined : 'ph'}>{now?.name ?? holder}</span><Icon name="down" size={16} />
+        {icon && <Icon name={icon} size={16} />}{dot(now)}<span className={now ? undefined : 'ph'}>{now?.name ?? holder}</span><Icon name="down" size={16} />
       </button>
       {open && (
         <Drop anchor={ref} role="listbox" aria-label={label}>

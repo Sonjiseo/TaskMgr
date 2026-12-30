@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { dayLabel, dayOf, hoursText, minutesOf, nowWall, clock, wall, type Day } from '../lib/dates';
 import { parseQuick } from '../lib/quick';
 import type { Task } from '../lib/types';
-import { addTask, catChoices, categoryOf, closePop, finishTask, note, removeTask, saveTask, taskEvent, toggleSide, useApp } from '../state';
+import { addTask, catChoices, categoryOf, closePop, finishTask, center, note, openTask, removeTask, saveTask, setDraft, taskEvent, toggleSide, useApp } from '../state';
 import { startPress } from './drag';
 import { DateField, Select, TimeField } from './fields';
 import { Icon } from './parts';
@@ -20,6 +20,11 @@ export function TaskForm({ task }: { task: Task }) {
   const [error, setError] = useState('');
   const title = useRef<HTMLInputElement>(null);
   useEffect(() => title.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    const now = { ...t, start: day ? (time ? `${day}T${time}` : t.start) : null };
+    const same = JSON.stringify(now) === JSON.stringify(task);
+    setDraft(same ? null : () => openTask(now, document.querySelector(`[data-task="${CSS.escape(t.id)}"]`)?.getBoundingClientRect() ?? center()));
+  }, [t, day, time]);
   const set = (v: Partial<Task>) => { setError(''); setT({ ...t, ...v }); };
   const save = () => {
     if (!t.title.trim()) return setError('할 일을 입력하세요');

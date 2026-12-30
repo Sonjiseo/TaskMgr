@@ -1,18 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { legible, on, toneVars } from '../lib/color';
-import { dayOf, parts, WEEKDAYS, weekday } from '../lib/dates';
+import { addDays, dayOf, parts, WEEKDAYS, weekday, weekName, weekStart } from '../lib/dates';
 import { onAsk, snooze, type Ask } from '../lib/api';
 import { fontCss } from '../lib/fonts';
 import { keyOf } from '../lib/layout';
 import { repeatName } from '../lib/repeat';
 import { accentOf, paletteOf, themeOf } from '../lib/themes';
-import type { Alert, Scope } from '../lib/types';
+import type { Alert, Occurrence, Scope } from '../lib/types';
 import { moving } from '../motion';
-import { closePop, go, HOUR, hush, jump, newEvent, reveal, say, setCategory, taskEvent, toggleFold, toggleSide, setView, start, undo, useApp, visibleDays, type View, usePalette } from '../state';
+import { closePop, deleteEvent, dismissPop, go, HOUR, hush, jump, newEvent, redo, removeTask, reveal, say, setCategory, taskEvent, toggleFold, toggleSide, setView, start, undo, useApp, visibleDays, type View, usePalette } from '../state';
 import { Calendar } from './Calendar';
 import { cancelDrag, listen } from './drag';
 import { Editor } from './Editor';
+import { Menu } from './Menu';
 import { MonthGrid } from './fields';
 import { Icon, Modal, Seg, useLast } from './parts';
 import { Note } from './Note';
@@ -29,7 +30,7 @@ const VIEWS: [View, string][] = [['month', '월'], ['week', '주'], ['day', '일
 function Title() {
   const view = useApp((s) => s.view), cur = useApp((s) => s.cur), settings = useApp((s) => s.settings);
   const c = parts(cur), a = parts(visibleDays(view, cur, settings)[0]);
-  return <h1 id="title">{view === 'day' ? `${c.m}월 ${c.d}일 ${WEEKDAYS[weekday(cur)]}요일` : view === 'month' ? `${c.y}년 ${c.m}월` : `${a.y}년 ${a.m}월`}</h1>;
+  return <h1 id="title">{view === 'week' ? `${parts(addDays(weekStart(cur, settings.first_day), settings.first_day === 1 ? 3 : 4)).y}년 ${weekName(weekStart(cur, settings.first_day))}` : view === 'day' ? `${c.m}월 ${c.d}일 ${WEEKDAYS[weekday(cur)]}요일` : view === 'month' ? `${c.y}년 ${c.m}월` : `${a.y}년 ${a.m}월`}</h1>;
 }
 
 function toToday() {
@@ -43,11 +44,55 @@ function toToday() {
 function Mini() {
   const cur = useApp((s) => s.cur), view = useApp((s) => s.view), settings = useApp((s) => s.settings);
   const shown = new Set(view === 'month' ? [] : visibleDays(view, cur, settings));
-  return <MonthGrid at={cur} onPick={jump} mark={(d) => (shown.has(d) ? 'in-range' : '')} />;
+  return <MonthGrid at={cur} onPick={jump} mark={(d) => (shown.has(d) ? 'in-range' : '')} onWeek={(d) => setView('week', d)} />;
 }
 
-const find = () => { closePop(); if (!useApp.getState().snack?.also) hush(); useApp.setState({ finding: true }); };
+const find = () => { dismissPop(); if (!useApp.getState().snack?.also) hush(); useApp.setState({ finding: true }); };
 const openReport = () => { closePop(); useApp.setState({ reporting: true }); };
+
+/** 아무것도 적지 않은 사람에게만 보이는 첫 안내 */
+function Welcome() {
+  const empty = useApp((s) => !s.tasks.length && !s.trash.length && !Object.values(s.counts).some(Boolean) && !s.sharing?.friends.length);
+  const [off, setOff] = useState(() => localStorage.getItem('welcomed') === 'true');
+  if (!empty || off) return null;
+  return (
+    <section className="wel" aria-label="시작하기">
+      <div><h2>시작하기</h2><button className="ib" aria-label="시작하기 닫기" onClick={() => { localStorage.setItem('welcomed', 'true'); setOff(true); }}><Icon name="x" size={16} /></button></div>
+      <button className="row lnk" onClick={newEvent}><Icon name="plus" size={18} />첫 일정 만들기</button>
+      <button className="row lnk" onClick={find}><Icon name="find" size={18} />한 줄로 입력하기</button>
+      <button className="row lnk" onClick={() => useApp.setState({ tab: 'share' })}><Icon name="people" size={18} />친구 일정 구독하기</button>
+    </section>
+  );
+}
+
+/** 지금 가리키고 있는 일정. 미리보기를 열어 두었으면 그 일정이다. */
+function pointed(): Occurrence | undefined {
+  const { pop, events, tasks } = useApp.getState();
+  if (pop) return pop.kind === 'show' ? pop.event : undefined;
+  const row = document.activeElement?.closest<HTMLElement>('[data-task]')?.dataset.task, task = tasks.find((t) => t.id === row);
+  if (task) return taskEvent(task);
+  const k = document.activeElement?.closest<HTMLElement>('#cal [data-k]')?.dataset.k;
+  return events.find((o) => keyOf(o) === k);
+}
+function erase() {
+  const o = pointed();
+  if (!o) return false;
+  if (o.owner) say('친구의 일정은 지울 수 없습니다');
+  else { closePop(); if (o.task) void removeTask(o.task); else deleteEvent(o); }
+  return true;
+}
+/** 화면에 보이는 일정을 시간 순서로 옮겨 다닌다. 처음에는 지금 이후의 첫 일정이다. */
+function walk(by: number) {
+  const { events, now } = useApp.getState();
+  const spots = new Map<string, HTMLElement>();
+  for (const el of document.querySelectorAll<HTMLElement>('#cal [data-k]')) if (!spots.has(el.dataset.k!)) spots.set(el.dataset.k!, el);
+  const list = events.filter((o) => spots.has(keyOf(o))).sort((a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title));
+  const at = pointed(), i = at ? list.findIndex((o) => keyOf(o) === keyOf(at)) : -1;
+  const next = i < 0 ? Math.max(0, list.findIndex((o) => o.end > now)) : Math.max(0, Math.min(list.length - 1, i + by));
+  if (!list.length) return;
+  closePop();
+  spots.get(keyOf(list[next]))!.focus();
+}
 
 function Side() {
   const cats = useApp((s) => s.categories), trash = useApp((s) => s.trash.length);
@@ -63,6 +108,7 @@ function Side() {
         </div>
       ))}
       <Subs />
+      <Welcome />
       <button className="row lnk" style={{ marginTop: 18 }} onClick={openReport}><Icon name="sum" size={18} />주간보고</button>
       <button className="row lnk" onClick={() => useApp.setState({ tab: 'bin' })}>
         <Icon name="bin" size={18} />삭제된 일정{trash > 0 && ` ${trash}개`}
@@ -96,7 +142,7 @@ function AskScope() {
 }
 
 const KEYS: [string, [string, string][]][] = [
-  ['달력', [['N', '새 일정'], ['T', '오늘'], ['← →', '이전, 다음'], ['M W D L', '월, 주, 일, 목록'], ['B', '사이드바 접기'], ['K', '할 일'], ['R', '주간보고'], ['Ctrl K', '검색, 빠른 입력'], ['Ctrl Z', '되돌리기']]],
+  ['달력', [['N', '새 일정'], ['T', '오늘'], ['← →', '이전, 다음'], ['M W D L', '월, 주, 일, 목록'], ['B', '사이드바 접기'], ['K', '할 일'], ['R', '주간보고'], ['Ctrl K', '검색, 빠른 입력'], ['Ctrl Z', '되돌리기'], ['Ctrl Y', '다시 하기'], ['↑ ↓', '일정 사이 이동'], ['Enter', '일정 열기'], ['Delete', '일정 삭제']]],
   ['본문', [['Ctrl B I U', '굵게, 기울임, 밑줄'], ['Alt T', '지금 시각'], ['Ctrl V', '캡처 붙여넣기'], ['Ctrl 클릭', '링크 열기'], ['# 빈칸', '제목'], ['- 빈칸', '목록'], ['[ ] 빈칸', '체크리스트'], ['```plantuml', '다이어그램']]],
 ];
 function Help() {
@@ -157,7 +203,7 @@ function toggleList() {
 function keys(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     const { pop } = useApp.getState();
-    if (!cancelDrag()) closePop();
+    if (!cancelDrag()) dismissPop();
     if (pop?.kind === 'show') document.querySelector<HTMLElement>(`[data-k="${CSS.escape(keyOf(pop.event))}"]`)?.focus({ preventScroll: true });
     document.querySelector('#app')?.classList.remove('os');
     return;
@@ -172,7 +218,17 @@ function keys(e: KeyboardEvent) {
     e.preventDefault();
     return undo();
   }
+  if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey))) {
+    e.preventDefault();
+    return redo();
+  }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Delete' && !(e.target as Element).closest('#side')) return void (erase() && e.preventDefault());
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (useApp.getState().pop && !pointed()) return;
+    e.preventDefault();
+    return walk(e.key === 'ArrowDown' ? 1 : -1);
+  }
   if (e.shiftKey && e.code === 'Slash') return useApp.setState({ help: true });
   // 한글 입력 상태에서도 되도록 글자가 아니라 자판 위치로 본다
   const run: Record<string, () => void> = {
@@ -265,6 +321,7 @@ export function App() {
       <Settings />
       <AskScope />
       <Help />
+      <Menu />
       <SnackBar />
       <Fly />
       <WindowButtons />

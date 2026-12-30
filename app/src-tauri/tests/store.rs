@@ -689,3 +689,63 @@ fn holidays_are_fetched_weekly_and_kept_when_offline() {
     s.set_settings(&Settings { holiday_auto: false, ..Default::default() }).unwrap();
     assert_eq!(due(&s, now + 99 * day), 0);
 }
+
+#[test]
+fn 되돌린_것을_다시_하고_새로_바꾸면_다시_할_수_없다() {
+    let dir = Dir::new("redo");
+    let mut s = dir.open();
+    let titles = |s: &Store| {
+        let mut t: Vec<_> = s.occurrences(d("2027-01-01"), d("2027-02-01")).unwrap().into_iter().map(|o| format!("{} {}", o.input.start.format("%d"), o.input.title)).collect();
+        t.sort();
+        t.join(", ")
+    };
+    let a = s.create_event(ev("가", "2027-01-05T10:00", "2027-01-05T11:00")).unwrap();
+    let mut daily = ev("매일", "2027-01-10T10:00", "2027-01-10T11:00");
+    daily.rrule = Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH".into());
+    let r = s.create_event(daily).unwrap();
+    s.update_event(&a, d("2027-01-05"), Scope::All, ev("나", "2027-01-06T10:00", "2027-01-06T11:00")).unwrap();
+    s.delete_event(&r, d("2027-01-19"), Scope::One).unwrap();
+    assert!(!s.redo().unwrap());
+    let mut seen = vec![titles(&s)];
+    while s.undo().unwrap() {
+        seen.push(titles(&s));
+    }
+    assert_eq!((seen.len(), seen.last().unwrap().as_str()), (5, ""));
+    for _ in 0..2 {
+        for want in seen.iter().rev().skip(1) {
+            assert!(s.redo().unwrap());
+            assert_eq!(&titles(&s), want);
+        }
+        assert!(!s.redo().unwrap());
+        for want in &seen[1..] {
+            assert!(s.undo().unwrap());
+            assert_eq!(&titles(&s), want);
+        }
+    }
+    assert!(s.redo().unwrap());
+    s.create_event(ev("새것", "2027-01-07T10:00", "2027-01-07T11:00")).unwrap();
+    assert!(!s.redo().unwrap());
+    assert!(s.undo().unwrap() && s.redo().unwrap());
+    assert_eq!(titles(&s), "05 가, 07 새것");
+}
+
+#[test]
+fn 직접_정한_반복_규칙() {
+    let dir = Dir::new("rules");
+    let mut s = dir.open();
+    let mut days = |rule: &str, start: &str| {
+        let mut e = ev("반복", &format!("{start}T10:00"), &format!("{start}T11:00"));
+        e.rrule = Some(rule.into());
+        let id = s.create_event(e).unwrap();
+        let out: Vec<_> = s.occurrences(d("2027-01-01"), d("2027-04-01")).unwrap().iter().take(4).map(|o| o.input.start.format("%m-%d").to_string()).collect();
+        s.delete_event(&id, d("2027-01-01"), Scope::All).unwrap();
+        out.join(" ")
+    };
+    assert_eq!(days("FREQ=WEEKLY;BYDAY=TU,TH", "2027-01-06"), "01-07 01-12 01-14 01-19");
+    assert_eq!(days("FREQ=WEEKLY;INTERVAL=3;BYDAY=MO,WE", "2027-01-06"), "01-06 01-25 01-27 02-15");
+    assert_eq!(days("FREQ=MONTHLY;BYDAY=-1FR", "2027-01-06"), "01-29 02-26 03-26");
+    assert_eq!(days("FREQ=MONTHLY;BYDAY=2TU", "2027-01-13"), "02-09 03-09");
+    assert_eq!(days("FREQ=MONTHLY;BYMONTHDAY=-1", "2027-01-06"), "01-31 02-28 03-31");
+    assert_eq!(days("FREQ=MONTHLY;INTERVAL=2;BYDAY=2TU", "2027-01-06"), "01-12 03-09");
+    assert_eq!(days("FREQ=DAILY;INTERVAL=3", "2027-01-06"), "01-06 01-09 01-12 01-15");
+}

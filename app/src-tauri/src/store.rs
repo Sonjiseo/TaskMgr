@@ -74,10 +74,17 @@ impl Store {
     }
 
     pub fn undo(&mut self) -> Result<bool> {
+        self.step(false)
+    }
+    /// 되돌린 것을 다시 한다
+    pub fn redo(&mut self) -> Result<bool> {
+        self.step(true)
+    }
+    fn step(&mut self, redo: bool) -> Result<bool> {
         self.last_edit = None;
         let tx = self.db.transaction()?;
         tx.pragma_update(None, "defer_foreign_keys", true)?;
-        let done = db::undo(&tx)?;
+        let done = db::undo(&tx, redo)?;
         tx.commit()?;
         Ok(done)
     }

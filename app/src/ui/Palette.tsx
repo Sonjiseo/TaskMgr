@@ -16,7 +16,7 @@ const EXAMPLES = ['내일 오후 3시 팀 회의 #회의', '매주 월요일 10�
 const near = (d: string, today: string) => { const n = ['오늘', '내일', '모레'][diffDays(today, d)]; return `${n ? `${n}, ` : ''}${dayText(d, today)}`; };
 const describe = (q: Quick, today: string) => [
   q.timed && (q.last > q.day ? `${dayText(q.day, today)}~${dayText(q.last, today)}` : near(q.day, today)) + (q.start === null ? (q.due ? '까지' : ' 종일') : ` ${clock(q.start)}~${clock(q.end % 1440)}`),
-  q.rrule && (q.rrule.includes('BYDAY') && !q.rrule.includes('MO,TU,WE,TH,FR') ? '매주 여러 요일' : repeatName(q.rrule)), q.location,
+  q.rrule && repeatName(q.rrule), q.location,
 ].filter(Boolean).join(', ');
 
 /** 한 칸에서 찾기와 만들기를 함께 한다. 날짜나 시각을 적으면 만들기가, 아니면 찾은 것이 먼저 나온다. */

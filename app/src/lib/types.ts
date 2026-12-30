@@ -166,5 +166,5 @@ export type Command =
   | { cmd: 'set_holiday'; day: Day; name: string | null }
   | { cmd: 'import_holidays'; text: string }
   | { cmd: 'set_settings'; settings: Settings }
-  | { cmd: 'undo' | 'backups' | 'backup_now' }
+  | { cmd: 'undo' | 'redo' | 'backups' | 'backup_now' }
   | { cmd: 'restore_backup'; name: string };

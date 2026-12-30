@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { addDays, dayOf, diffDays, isDay, minutesBetween, minutesOf, wall } from '../lib/dates';
-import { REPEATS } from '../lib/repeat';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { addDays, dayLabel, dayOf, diffDays, isDay, minutesBetween, minutesOf, parts, wall, WEEKDAYS, weekday, type Day } from '../lib/dates';
+import { firstOn, FREQS, NTH, readRule, repeatName, REPEATS, writeRule, type Rule } from '../lib/repeat';
 import type { EventInput } from '../lib/types';
 import { fillTitle, parseBody, toMarkdown } from '../lib/rich';
 import { animate } from '../motion';
@@ -9,6 +9,45 @@ import { Icon, Modal, useLast } from './parts';
 import { DateField, Select, TimeField } from './fields';
 import { RemindSelect } from './Remind';
 import { RichEditor, useRich } from './Rich';
+
+/** 간격과 요일을 직접 정하는 줄 */
+function RepeatRow({ rule, day, onPick, children }: { rule: string; day: Day; onPick: (r: string) => void; children: ReactNode }) {
+  const r = readRule(rule)!, w = weekday(day);
+  // 요일을 적지 않은 매주 반복은 시작일의 요일이다. 하나뿐이면 적지 않아야 날짜를 옮길 때 따라간다
+  const days = r.days.length ? r.days : [w];
+  const [text, setText] = useState(String(r.every));
+  const set = (v: Partial<Rule>) => onPick(writeRule({ ...r, ...v }));
+  const n = Math.ceil(parts(day).d / 7), last = parts(addDays(day, 7)).m !== parts(day).m;
+  const monthly = r.nth ? (r.nth.n < 0 ? 'last' : 'nth') : r.end ? 'end' : 'date';
+  const first = firstOn(rule, day);
+  return (
+    <div className="rpt">
+      <div className="w">
+        <input className="in" aria-label="반복 간격" inputMode="numeric" value={text} onChange={(e) => { const v = e.target.value.replace(/\D/g, '').slice(0, 2); setText(v); if (+v) set({ every: +v }); }} onBlur={() => setText(String(r.every))} />
+        <Select label="반복 단위" value={r.freq} options={FREQS.map(([value, name]) => ({ value, name }))} onPick={(freq) => set({ freq, days: [], nth: null, end: false })} />마다
+      </div>
+      {r.freq === 'WEEKLY' && (
+        <div className="chips" role="group" aria-label="반복 요일">
+          {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+            const on = days.includes(d), next = on ? days.filter((x) => x !== d) : [...days, d];
+            return <button key={d} type="button" aria-label={`${WEEKDAYS[d]}요일`} aria-pressed={on} onClick={() => next.length && set({ days: next.length === 1 && next[0] === w ? [] : next })}>{WEEKDAYS[d]}</button>;
+          })}
+        </div>
+      )}
+      {r.freq === 'MONTHLY' && (
+        <Select label="반복할 날" value={monthly} onPick={(v) => set({ nth: v === 'nth' ? { n: r.nth && r.nth.n > 0 ? r.nth.n : n, day: r.nth?.day ?? w } : v === 'last' ? { n: -1, day: r.nth?.day ?? w } : null, end: v === 'end' })}
+          options={[
+            { value: 'date', name: `${parts(day).d}일` },
+            { value: 'nth', name: `${NTH[r.nth && r.nth.n > 0 ? r.nth.n : n]} ${WEEKDAYS[r.nth?.day ?? w]}요일` },
+            ...(last || monthly === 'last' ? [{ value: 'last', name: `마지막 ${WEEKDAYS[r.nth?.day ?? w]}요일` }] : []),
+            { value: 'end', name: '말일' },
+          ]} />
+      )}
+      {children}
+      {first !== day && <p className="sm">첫 일정은 {dayLabel(first)}입니다</p>}
+    </div>
+  );
+}
 
 const close = () => useApp.setState({ editing: null });
 
@@ -94,7 +133,14 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
   };
   /** 직접 만든 입력칸은 form의 change 이벤트가 나지 않으므로 고쳤다고 따로 알린다. */
   const touch = <T,>(f: (v: T) => void) => (v: T) => { onDirty(); setError(''); f(v); };
-  const ruleKnown = REPEATS.some(([r]) => r === rule);
+  const end = rule && <span className="w"><DateField label="반복 종료일 (비우면 계속)" empty="종료일 없음" value={until} onChange={touch(setUntil)} />{until && '까지'}</span>;
+  const known = REPEATS.some(([r]) => r === rule), editable = !!rule && !!readRule(rule);
+  const [own, setOwn] = useState(editable && !known);
+  const pickRule = (v: string) => {
+    if (v !== 'own') { setOwn(false); return setRule(v); }
+    if (!editable) setRule('FREQ=WEEKLY');
+    setOwn(true);
+  };
   return (
     <form onSubmit={submit} onChange={() => { onDirty(); setError(''); }}>
       <div className="dh2">
@@ -107,7 +153,6 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
         <input ref={first} className="big" value={title} placeholder="일정 제목" aria-label="일정 제목" autoComplete="off" onChange={(e) => setTitle(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && e.nativeEvent.isComposing && e.preventDefault()} />
         <div className="f">
-          <label htmlFor="ed-start">일시</label>
           <div className="w">
             <DateField id="ed-start" label="시작 날짜" value={startDay} onChange={touch((d) => moveStart(d, startTime))} />
             {!allDay && <TimeField label="시작 시각" value={startTime} onChange={touch((v) => moveStart(startDay, v))} />}
@@ -116,22 +161,15 @@ function Form({ editing, onDirty, asking, keep }: { editing: Editing; onDirty: (
             {!allDay && <TimeField label="종료 시각" value={endTime} from={days ? undefined : startTime} onChange={touch(setEndTime)} />}
             <label className="chk"><input type="checkbox" className="ck" checked={allDay} onChange={(e) => { setRemind(null); setAllDay(e.target.checked); if (e.target.checked && endDay < startDay) setEndDay(startDay); }} />종일</label>
             <label className="chk"><input type="checkbox" className="ck" checked={days} onChange={(e) => { setLong(e.target.checked); if (!e.target.checked) setEndDay(startDay); }} />여러 날</label>
+            <Select id="ed-rule" icon="repeat" label="반복" value={own ? 'own' : rule} onPick={touch(pickRule)}
+              options={[...REPEATS.map(([value, name]) => ({ value, name })), ...(known || own ? [] : [{ value: rule, name: repeatName(rule) }]), { value: 'own', name: '직접 정하기' }]} />
+            {own && isDay(startDay) ? <RepeatRow rule={rule} day={startDay} onPick={touch(setRule)}>{end}</RepeatRow> : end}
           </div>
           {error && <span className="err" role="alert">{error}</span>}
-          <label htmlFor="ed-rule">반복</label>
           <div className="w">
-            <Select id="ed-rule" label="반복" value={rule} onPick={touch(setRule)}
-              options={[...REPEATS.map(([value, name]) => ({ value, name })), ...(ruleKnown ? [] : [{ value: rule, name: '사용자 지정 반복' }])]} />
-            {rule && <><DateField label="반복 종료일 (비우면 계속)" empty="종료일 없음" value={until} onChange={touch(setUntil)} />{until && '까지'}</>}
-          </div>
-          <label htmlFor="ed-cat">카테고리</label>
-          <div className="w one">
             <Select id="ed-cat" label="카테고리" value={cat} options={catChoices(categories)} onPick={touch(setCat)} />
+            <RemindSelect icon="bell" value={remind} allDay={allDay} onPick={touch(setRemind)} />
             <span className="pl"><Icon name="pin" size={17} /><input id="ed-place" className="in" aria-label="장소" value={place} placeholder="장소 또는 링크" autoComplete="off" onChange={(e) => setPlace(e.target.value)} /></span>
-          </div>
-          <label>알림</label>
-          <div className="w">
-            <RemindSelect value={remind} allDay={allDay} onPick={touch(setRemind)} />
             <label className="chk"><input type="checkbox" className="ck" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />공유하지 않음</label>
           </div>
         </div>
@@ -157,7 +195,7 @@ export function Editor() {
   const last = useLast(editing);
   const [asking, ask] = useState(false);
   const dirty = useRef(false);
-  useEffect(() => { dirty.current = false; ask(false); }, [editing]);
+  useEffect(() => { dirty.current = !!editing && !editing.id && !!editing.input.title.trim(); ask(false); }, [editing]);
   const leave = () => (dirty.current ? ask(true) : close());
   return (
     <Modal open={!!editing} label="일정 자세히" className="sheet" onClose={leave}>

@@ -127,7 +127,8 @@ pub fn drop_triggers(db: &Connection) -> Result<()> {
 pub fn begin_step(db: &Connection, same_as_last: bool) -> Result<()> {
     db.execute("UPDATE undo_state SET step = step + ?1, active = 1", [!same_as_last])?;
     db.execute(
-        "DELETE FROM undo_log WHERE step <= (SELECT step FROM undo_state) - ?1",
+        // 새로 바꾸면 되돌렸던 것은 다시 할 수 없다
+        "DELETE FROM undo_log WHERE step < 0 OR step <= (SELECT step FROM undo_state) - ?1",
         [KEEP_STEPS],
     )?;
     Ok(())
@@ -143,16 +144,25 @@ pub fn forget_undo(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub fn undo(db: &Connection) -> Result<bool> {
-    let step: Option<i64> = db.query_row("SELECT max(step) FROM undo_log", [], |r| r.get(0))?;
-    let Some(step) = step else { return Ok(false) };
+/// 마지막 변경을 되돌리거나(`redo`면 되돌린 것을 다시 하고), 그것을 다시 뒤집을 SQL을 남긴다.
+/// 되돌린 것은 음수 단계에 쌓는다. 가장 작은 번호가 가장 최근에 되돌린 것이다.
+pub fn undo(db: &Connection, redo: bool) -> Result<bool> {
+    let now: i64 = db.query_row("SELECT step FROM undo_state", [], |r| r.get(0))?;
+    let least: i64 = db.query_row("SELECT min(0, coalesce(min(step), 0)) FROM undo_log", [], |r| r.get(0))?;
+    let last: i64 = db.query_row("SELECT max(0, coalesce(max(step), 0)) FROM undo_log", [], |r| r.get(0))?;
+    let (step, record) = if redo { (least, now + 1) } else { (last, least - 1) };
+    if step == 0 {
+        return Ok(false);
+    }
     let sql: Vec<String> = db
         .prepare("SELECT sql FROM undo_log WHERE step = ?1 ORDER BY seq DESC")?
         .query_map([step], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    db.execute("UPDATE undo_state SET step = ?1, active = 1", [record])?;
     for s in sql {
         db.execute(&s, [])?;
     }
+    db.execute("UPDATE undo_state SET step = ?1, active = 0", [if redo { record } else { now }])?;
     db.execute("DELETE FROM undo_log WHERE step = ?1", [step])?;
     Ok(true)
 }

@@ -19,7 +19,8 @@ export interface Ghost { day: Day; start: number; end: number; title: string; co
 export interface Fly { x: number; y: number; title: string; color: string }
 
 export type Pop =
-  | { kind: 'new'; key: number; day: Day; start: number; end: number; allDay: boolean; rect: Rect }
+  /** `input`이 있으면 그 내용으로 시작한다(여러 날, 복제, 이어 쓰기) */
+  | { kind: 'new'; key: number; day: Day; start: number; end: number; allDay: boolean; rect: Rect; input?: EventInput; copy?: boolean }
   | { kind: 'show'; key: number; event: Occurrence; rect: Rect }
   | { kind: 'task'; key: number; task: Task; rect: Rect }
   /** 월 보기의 `n개 더` */
@@ -63,6 +64,8 @@ interface State extends Data {
   /** 끌고 있는 일정과, 놓으면 들어갈 날짜 칸 */
   lifted: string | null;
   dropDay: Day | null;
+  /** 여러 날을 끌 때의 마지막 날 */
+  dropTo: Day | null;
 }
 
 const media = matchMedia('(prefers-color-scheme:dark)');
@@ -70,7 +73,7 @@ export const useApp = create<State>(() => ({
   ready: false, broken: null, dark: media.matches, view: innerWidth < 640 ? 'day' : 'week', cur: today(), now: nowWall(),
   settings: { design: 'minimal', theme: 'auto', accent: '', shape: 'bar', motion: true, density: 'normal', scale: 'normal', preview: 'normal', first_day: 1, weekend: true, work_start: 9, work_end: 18, remind: 10, remind_day: -540, hotkey: '', holidays: true, holiday_auto: true, holiday_from: '', font: '', tray: true, autostart: true },
   categories: [], counts: {}, events: [], tasks: [], trash: [], templates: [], holidays: NONE,
-  pop: null, editing: null, asking: null, noting: null, reporting: false, finding: false, help: false, folded: localStorage.getItem('folded') === 'true', side: JSON.parse(localStorage.getItem('tasks') ?? 'null') ?? innerWidth >= 1500, tab: null, picked: 'base', pickedTemplate: null, sharing: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null,
+  pop: null, editing: null, asking: null, noting: null, reporting: false, finding: false, help: false, folded: localStorage.getItem('folded') === 'true', side: JSON.parse(localStorage.getItem('tasks') ?? 'null') ?? innerWidth >= 1500, tab: null, picked: 'base', pickedTemplate: null, sharing: null, snack: null, ghost: null, fly: null, lifted: null, dropDay: null, dropTo: null,
 }));
 const get = useApp.getState;
 const set = useApp.setState;
@@ -200,17 +203,21 @@ export function change<T = null>(command: Command, message?: string, dropped?: {
   return run;
 }
 
-export const undo = () => {
+/** 되돌리기와 다시 하기 */
+const step = (cmd: 'undo' | 'redo', yes: string, no: string) => () => {
   queue = queue.then(async () => {
     try {
-      const done = await call<boolean>({ cmd: 'undo' });
-      say(done ? '되돌렸습니다' : '되돌릴 작업이 없습니다');
+      const done = await call<boolean>({ cmd });
+      say(done ? yes : no);
       if (done) await refresh();
     } catch (e) {
       fail(e);
     }
   });
 };
+
+export const undo = step('undo', '되돌렸습니다', '되돌릴 작업이 없습니다');
+export const redo = step('redo', '다시 했습니다', '다시 할 작업이 없습니다');
 
 /** 화면에 먼저 반영하고 저장한다. */
 export function saveSettings(patch: Partial<Settings>, at?: { x: number; y: number }) {
@@ -271,7 +278,7 @@ export const addTask = (task: Partial<Task> & { title: string }) =>
   change<string>({ cmd: 'add_task', task: { id: '', category_id: todoCategory(), body: '', due: null, start: null, minutes: 30, done_at: null, remind: null, ...task } }, '할 일을 추가했습니다');
 /** 따로 고르지 않은 할 일은 `할 일` 카테고리에 넣는다. 지웠으면 첫 카테고리다. */
 const todoCategory = () => categoryOf(get().categories, 'todo').id;
-export const openTask = (task: Task, rect: Rect) => set({ ghost: null, pop: { kind: 'task', key: nextKey(), task, rect } });
+export const openTask = (task: Task, rect: Rect) => { draft = null; set({ ghost: null, pop: { kind: 'task', key: nextKey(), task, rect } }); };
 export const removeTask = (t: Task) => change({ cmd: 'delete_task', id: t.id }, '휴지통으로 옮겼습니다', undefined, () => ({ name: '완전히 삭제', run: () => void purge([`task:${t.id}`]) }));
 export const toggleSide = () => {
   const side = !get().side;
@@ -337,7 +344,7 @@ export function saveBody(id: string, date: Day, body: string): Promise<string> {
 }
 export const compose = (input: EventInput) => set({ pop: null, ghost: null, editing: { key: nextKey(), id: null, date: dayOf(input.start), input } });
 
-const center = (): Rect => ({ left: innerWidth / 2 - 170, right: innerWidth / 2 - 180, top: innerHeight * 0.2, bottom: innerHeight * 0.2 });
+export const center = (): Rect => ({ left: innerWidth / 2 - 170, right: innerWidth / 2 - 180, top: innerHeight * 0.2, bottom: innerHeight * 0.2 });
 
 /** 미리보기의 위치. 화면 밖에 있으면 보이는 곳까지 시간표를 움직인다. */
 function ghostRect() {
@@ -351,14 +358,15 @@ function ghostRect() {
 }
 
 /** 새 일정 팝오버를 연다. 시간표에서는 그 자리에 미리보기를 남겨 둔다. */
-export function openNew(day: Day, start: number, end: number, allDay: boolean, rect?: Rect) {
+export function openNew(day: Day, start: number, end: number, allDay: boolean, rect?: Rect, more: { input?: EventInput; copy?: boolean } = {}) {
   const { view, categories } = get();
   const grid = !allDay && (view === 'week' || view === 'day') && visibleDays(view, get().cur, get().settings).includes(day);
-  const color = (categories.find((c) => c.visible) ?? categories[0]).color;
+  const color = more.input ? categoryOf(categories, more.input.category_id).color : (categories.find((c) => c.visible) ?? categories[0]).color;
   // 미리보기의 위치를 바로 재야 하므로 먼저 그린다
-  flushSync(() => set({ pop: null, ghost: grid ? { day, start, end, title: '새 일정', color, hold: true } : null }));
+  flushSync(() => set({ pop: null, ghost: grid ? { day, start, end, title: more.input?.title || '새 일정', color, hold: true } : null }));
+  draft = null;
   const at = rect ?? ghostRect() ?? document.querySelector(`[data-cell="${day}"]`)?.getBoundingClientRect() ?? center();
-  set({ pop: { kind: 'new', key: nextKey(), day, start, end, allDay, rect: at } });
+  set({ pop: { kind: 'new', key: nextKey(), day, start, end, allDay, rect: at, ...more } });
 }
 /** 지금부터 가장 가까운 30분 단위 시각 */
 export const slot = () => Math.min(22 * 60, Math.ceil(minutesOf(get().now) / 30) * 30);
@@ -369,7 +377,27 @@ export function newEvent() {
   const start = slot();
   openNew(day, start, start + 60, false);
 }
-export const closePop = () => set({ pop: null, ghost: null });
+/** 여러 날에 걸친 종일 일정 */
+export const openSpan = (from: Day, to: Day, rect: Rect) => openNew(from, 540, 600, true, rect, { input: { ...blank(from, 0, 0, true), end: wall(addDays(to, 1)) } });
+/** 채워 둔 내용으로 작은 창을 연다. 자정을 넘는 일정은 편집 창에서 고친다. */
+export function openWith(input: EventInput, rect?: Rect, copy = false) {
+  const day = dayOf(input.start), from = minutesOf(input.start);
+  if (!input.all_day && input.end > wall(addDays(day, 1))) return compose(input);
+  openNew(day, from, input.all_day ? from + 60 : from + minutesBetween(input.start, input.end), input.all_day, rect, { input, copy });
+}
+/** 같은 자리에 겹쳐 두지 않고 날짜와 시간을 먼저 고르게 한다. */
+export const duplicate = (o: Occurrence, rect?: Rect) => openWith({ ...inputOf(o), rrule: null, repeat_until: null }, rect, true);
+
+/** 저장하지 않은 내용을 다시 여는 함수. 창이 바뀔 때마다 새로 적는다. */
+let draft: (() => void) | null = null;
+export const setDraft = (again: (() => void) | null) => { if (get().pop) draft = again; };
+export const closePop = () => { draft = null; set({ pop: null, ghost: null }); };
+/** 저장이나 취소를 누르지 않고 닫을 때. 쓰던 내용이 있으면 이어 쓸 수 있게 한다. */
+export function dismissPop() {
+  const again = draft;
+  closePop();
+  if (again) say('저장하지 않고 닫았습니다', { action: { name: '이어 쓰기', run: again } }, 10000);
+}
 
 // ---------- 공유 ----------
 

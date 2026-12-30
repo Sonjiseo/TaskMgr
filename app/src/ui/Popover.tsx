@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { addDays, clock, dayLabel, dayOf, isDay, minutesBetween, minutesOf, wall } from '../lib/dates';
+import { addDays, clock, dayLabel, dayOf, isDay, diffDays, minutesBetween, minutesOf, wall } from '../lib/dates';
 import { keyOf, lastDay, onDay, timeOn } from '../lib/layout';
 import { repeatName } from '../lib/repeat';
 import type { Occurrence } from '../lib/types';
 import { openLink } from '../lib/api';
 import { fillTitle } from '../lib/rich';
-import { blank, categoryOf, closePop, compose, copyShared, createEvent, deleteEvent, edit, inputOf, nextKey, note, openTask, say, setView, useApp, type Pop, type Rect } from '../state';
+import { blank, categoryOf, closePop, compose, copyShared, createEvent, deleteEvent, duplicate, edit, openNew, setDraft, nextKey, note, openTask, say, setView, useApp, type Pop, type Rect } from '../state';
 import { DateField, Select, TimeField } from './fields';
 import { Icon, useLast } from './parts';
 import { remindName } from './Remind';
@@ -42,7 +42,7 @@ function Show({ event: o }: { event: Occurrence }) {
       {o.owner ? <div className="acts"><button ref={main} className="btn o" onClick={() => { closePop(); void copyShared(o); }}>내 일정으로 복사</button></div> : <div className="acts">
         <button ref={main} className="btn k" onClick={() => note(o)}>기록</button>
         <button className="btn o" onClick={() => edit(o)}>편집</button>
-        <button className="btn o" onClick={() => { closePop(); void createEvent({ ...inputOf(o), rrule: null, repeat_until: null }); }}>복제</button>
+        <button className="btn o" onClick={(e) => duplicate(o, e.currentTarget.closest('.pop')!.getBoundingClientRect())}>복제</button>
         <span className="sp" />
         <button className="btn" onClick={() => { closePop(); deleteEvent(o); }}>삭제</button>
       </div>}
@@ -75,19 +75,28 @@ function More({ day, rect }: { day: string; rect: Rect }) {
   );
 }
 
-function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
+function Quick({ day, start, end, allDay, input: given, copy }: Extract<Pop, { kind: 'new' }>) {
   const categories = useApp((s) => s.categories), templates = useApp((s) => s.templates);
-  const [input, setInput] = useState(() => blank(day, start, end, allDay));
+  const [input, setInput] = useState(() => given ?? blank(day, start, end, allDay));
   const title = useRef<HTMLInputElement>(null);
   // 템플릿이 채운 제목. 직접 고치지 않았으면 템플릿을 바꿀 때 같이 바뀐다.
   const filled = useRef('');
-  useEffect(() => title.current?.focus({ preventScroll: true }), []);
+  const form = useRef<HTMLFormElement>(null);
+  // 복제는 날짜부터 고른다
+  useEffect(() => (copy ? form.current!.querySelector<HTMLElement>('[aria-label$="날짜"]') : title.current)?.focus({ preventScroll: true }), []);
+  const fresh = useRef(input);
+  useEffect(() => {
+    // 이어 쓰는 중이면 고치지 않았어도 아직 저장하지 않은 내용이다
+    const own = (given?.title && !copy) || input.title !== filled.current && input.title !== fresh.current.title && input.title.trim();
+    setDraft(own || input.location !== fresh.current.location || (copy && input !== fresh.current)
+      ? () => openNew(dayOf(input.start), minutesOf(input.start), minutesOf(input.start) + minutesBetween(input.start, input.end), allDay, undefined, { input, copy: false }) : null);
+  }, [input]);
   useEffect(() => {
     const { ghost } = useApp.getState();
     if (ghost?.hold) useApp.setState({ ghost: { ...ghost, title: input.title.trim() || '새 일정', color: categoryOf(categories, input.category_id).color } });
   }, [input, categories]);
   // 시각은 입력 중에 비어 있을 수 있어 따로 둔다
-  const [when, setWhen] = useState({ day, from: input.start.slice(11), to: input.end.slice(11) });
+  const [when, setWhen] = useState({ day, last: allDay ? addDays(dayOf(input.end), -1) : day, from: input.start.slice(11), to: input.end.slice(11) });
   const [error, setError] = useState('');
   const show = (d: string, from: number, to: number) => {
     const { ghost } = useApp.getState();
@@ -97,7 +106,11 @@ function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
     const w = { ...when, ...next };
     const at = (t: string) => minutesOf(`${w.day}T${t}`);
     setError('');
-    if (isDay(w.day) && allDay) setInput({ ...input, start: wall(w.day), end: wall(addDays(w.day, 1)) });
+    if (allDay) {
+      // 첫날을 옮기면 며칠인지는 유지한다
+      if (next.day && isDay(w.day) && isDay(when.day) && isDay(when.last)) w.last = addDays(w.day, Math.max(0, diffDays(when.day, when.last)));
+      if (isDay(w.day) && isDay(w.last) && w.last >= w.day) setInput({ ...input, start: wall(w.day), end: wall(addDays(w.last, 1)) });
+    }
     else if (isDay(w.day) && w.from && w.to) {
       // 시작이나 날짜를 옮기면 길이를 유지한다
       const length = minutesBetween(input.start, input.end);
@@ -121,19 +134,21 @@ function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
     const next = allDay ? input.end : wall(dayOf(input.start), from + length);
     setInput({ ...input, title: own || filled.current, body: t?.body ?? '', category_id: t?.category_id ?? blank(day, start, end, allDay).category_id, end: next });
     if (!allDay) {
-      setWhen({ day: dayOf(input.start), from: input.start.slice(11), to: next.slice(11) });
+      setWhen({ ...when, day: dayOf(input.start), from: input.start.slice(11), to: next.slice(11) });
       show(dayOf(input.start), from, from + length);
     }
     title.current?.focus();
   };
   const save = () => {
-    if (!isDay(when.day) || (!allDay && (!when.from || !when.to))) return setError('날짜와 시간을 모두 입력하세요');
+    if (allDay && isDay(when.day) && isDay(when.last) && when.last < when.day) return setError('마지막 날은 첫날보다 빠를 수 없습니다');
+    if (!isDay(when.day) || (allDay && !isDay(when.last)) || (!allDay && (!when.from || !when.to))) return setError('날짜와 시간을 모두 입력하세요');
     if (!allDay && (when.day !== dayOf(input.start) || when.from !== input.start.slice(11) || when.to !== input.end.slice(11))) return setError('종료는 시작보다 늦어야 합니다');
     closePop();
     void createEvent(input);
   };
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save(); }}>
+    <form ref={form} onSubmit={(e) => { e.preventDefault(); save(); }}>
+      {copy && <p className="sm">복제할 날짜와 시간을 고르세요</p>}
       <input ref={title} className="big" placeholder="일정 제목" aria-label="일정 제목" autoComplete="off" value={input.title}
         onChange={(e) => setInput({ ...input, title: e.target.value })}
         // 한글을 조합하는 중에 누른 Enter는 글자를 확정할 뿐이다
@@ -141,8 +156,8 @@ function Quick({ day, start, end, allDay }: Extract<Pop, { kind: 'new' }>) {
       <div className="qk">
         <Icon name="clock" size={17} />
         <div>
-          <DateField className="" label="날짜" value={when.day} onChange={(day) => move({ day })} />
-          {allDay ? <span>종일</span> : <>
+          <DateField className="" label={allDay ? '첫 날짜' : '날짜'} value={when.day} onChange={(day) => move({ day })} />
+          {allDay ? <>~<DateField className="" label="마지막 날짜" value={when.last} onChange={(last) => move({ last })} /></> : <>
             <TimeField className="" label="시작 시각" value={when.from} onChange={(from) => move({ from })} />~
             <TimeField className="" label="종료 시각" value={when.to} from={when.from} onChange={(to) => move({ to })} />
           </>}

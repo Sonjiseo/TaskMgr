@@ -4,7 +4,7 @@ import { clock, dayLabel, dayOf, minutesOf, parts, WEEKDAYS, weekday, type Day }
 import { dayBlocks, fit, isBar, keyOf, onDay, spans, timeOn, type Block, type Span } from '../lib/layout';
 import type { Palette } from '../lib/themes';
 import type { Category, Occurrence, Settings } from '../lib/types';
-import { categoryOf, finishTask, HOUR, nextKey, note, setView, useApp, useHoliday, usePalette, visibleDays } from '../state';
+import { categoryOf, finishTask, HOUR, newEvent, nextKey, note, setView, useApp, useHoliday, usePalette, visibleDays } from '../state';
 import { startPress } from './drag';
 
 /** 띠 한 줄의 높이. 월 보기의 칸이 낮으면 촘촘하게 놓는다. */
@@ -19,6 +19,12 @@ const useLook = (): Look => ({
   categories: useApp((s) => s.categories), settings: useApp((s) => s.settings), palette: usePalette(), lifted: useApp((s) => s.lifted),
 });
 const paint = (o: Occurrence, l: Look) => toneVars(categoryOf(l.categories, o.category_id).color, l.settings.shape, l.palette);
+
+/** 끌어서 놓을 날짜인지 */
+const useDrop = () => {
+  const from = useApp((s) => s.dropDay), to = useApp((s) => s.dropTo);
+  return (d: Day) => (from && d >= from && d <= (to ?? from) ? (to && to > from ? ' drop range' : ' drop') : '');
+};
 
 const open = (o: Occurrence) => (e: React.MouseEvent) => startPress.click(o, e.currentTarget.getBoundingClientRect());
 
@@ -77,7 +83,7 @@ function Ghosts({ days, look }: { days: Day[]; look: Look }) {
 
 function Week({ days, events, look }: { days: Day[]; events: Occurrence[]; look: Look }) {
   const now = useApp((s) => s.now);
-  const drop = useApp((s) => s.dropDay), holiday = useHoliday();
+  const drop = useDrop(), holiday = useHoliday();
   const bars = useMemo(() => spans(events.filter(isBar), days), [events, days]);
   const n = days.length, t = dayOf(now);
   const lanes = Math.max(0, ...bars.map((b) => b.lane + 1));
@@ -94,7 +100,7 @@ function Week({ days, events, look }: { days: Day[]; events: Occurrence[]; look:
         </div>
         <div className="g ads" style={{ '--adh': `${Math.max(1, lanes) * LANE + 8}px` } as React.CSSProperties}>
           <span className="gl">종일</span>
-          {days.map((d) => <div key={d} className={`ad${drop === d ? ' drop' : ''}`} data-ad={d} />)}
+          {days.map((d) => <div key={d} className={`ad${drop(d)}`} data-ad={d} />)}
           <div className="lay">{bars.map((s) => <Chip key={keyOf(s.o)} s={s} n={n} look={look} solid day={days[s.from]} />)}</div>
         </div>
       </div>
@@ -114,7 +120,7 @@ function Week({ days, events, look }: { days: Day[]; events: Occurrence[]; look:
 
 function Month({ days, events, look, height, cur }: { days: Day[]; events: Occurrence[]; look: Look; height: number; cur: Day }) {
   const t = useApp((s) => dayOf(s.now));
-  const drop = useApp((s) => s.dropDay), holiday = useHoliday();
+  const drop = useDrop(), holiday = useHoliday();
   const n = look.settings.weekend ? 7 : 5;
   const weeks = Array.from({ length: days.length / n }, (_, i) => days.slice(i * n, i * n + n));
   const inner = (Math.max(height, 480) - 37) / weeks.length - 35;
@@ -128,7 +134,7 @@ function Month({ days, events, look, height, cur }: { days: Day[]; events: Occur
         return (
           <div className="r" key={week[0]}>
             {week.map((d) => (
-              <div key={d} data-cell={d} className={`cell${d.slice(0, 7) !== cur.slice(0, 7) ? ' out' : ''}${d === t ? ' t' : ''}${drop === d ? ' drop' : ''}`}>
+              <div key={d} data-cell={d} className={`cell${d.slice(0, 7) !== cur.slice(0, 7) ? ' out' : ''}${d === t ? ' t' : ''}${drop(d)}`}>
                 <span className={holiday(d) ? 'hd1' : undefined}><button className="d" aria-label={`${dayLabel(d)} ${holiday(d) ?? ''} 하루 보기`} onClick={(e) => { e.stopPropagation(); setView('day', d); }}>{parts(d).d}</button>{holiday(d) && <em title={holiday(d)}>{holiday(d)}</em>}</span>
               </div>
             ))}
@@ -151,7 +157,12 @@ function List({ days, events, look }: { days: Day[]; events: Occurrence[]; look:
     d,
     list: onDay(events, d),
   })).filter((r) => r.list.length || holiday(r.d));
-  if (!rows.length) return <div className="li"><p className="empty">2주 동안 일정이 없습니다</p></div>;
+  if (!rows.length) return (
+    <div className="li empty">
+      <p>2주 동안 일정이 없습니다</p>
+      <div className="w"><button className="btn k" onClick={newEvent}>새 일정</button><button className="btn o" onClick={() => useApp.setState({ finding: true })}>한 줄로 입력</button></div>
+    </div>
+  );
   return (
     <div className="li">
       {rows.map(({ d, list }) => (

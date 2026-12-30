@@ -297,7 +297,7 @@ dialog::backdrop{opacity:0;transition:opacity var(--t2),overlay var(--t2) allow-
 .sheet .scr{overflow-y:auto;padding:2px 26px 20px}
 .sheet .dh2{padding:12px 16px 4px 26px;gap:8px}.sheet .dh2 .in{width:auto;max-width:190px;height:36px;font-size:14px}.sheet .ft{padding-inline:26px 16px}
 .sheet .f{margin:14px 0;grid-template-columns:62px minmax(0,1fr)}
-.fd.day .in{width:136px}.fd.time .in{width:74px;text-align:center;padding-inline:4px}.sheet .ed{min-height:max(250px,calc(100vh - 470px - var(--wb)))}
+.fd.day .in{width:136px}.fd.time .in{width:74px;text-align:center;padding-inline:4px}.sheet .ed{min-height:max(250px,calc(100vh - 350px - var(--wb)))}
 .f .w.one{flex-wrap:nowrap}.f .w.one .sel{max-width:45%;flex:none}.pl{position:relative;flex:1}.f .w .pl .in{width:100%;padding-left:34px}.pl svg{position:absolute;left:10px;top:11px;color:var(--mute);pointer-events:none}
 .sheet .big{font-size:27px;letter-spacing:-.02em}
 .err{color:var(--acct);font-weight:600;font-size:14px}.sheet .err{grid-column:2}
@@ -512,3 +512,23 @@ kbd{font-family:inherit;font-size:var(--f0);font-weight:500;line-height:1;paddin
 .pc h5{margin:6px 0 0;font-size:14px;font-weight:650}.pc h5 small{font-weight:400;font-size:var(--f1);color:var(--mute);margin-left:6px}.pc .chips{margin:0}.pc .chips button{background:var(--raise)}.pc .chips button[aria-pressed=true]{background:var(--ink)}
 .cr{display:flex;align-items:center;gap:8px}.cr label{flex:1;display:flex;align-items:center;gap:10px;min-height:38px;cursor:pointer}.cr b{font-weight:600}.cr small{font-size:var(--f1);color:var(--mute)}.cr em{font-style:normal;font-size:var(--f1);font-weight:650;color:var(--acct)}.cr .cp{width:24px;height:24px;border-radius:7px}
 .md .ls>button>span{color:var(--mute)}
+
+/* 오른쪽 버튼 메뉴 */
+.mnu{position:fixed;inset:auto;margin:0;border:0;min-width:176px;padding:6px;border-radius:14px;background:var(--raise);color:var(--ink);box-shadow:var(--shadow)}
+.mnu>button{display:flex;align-items:center;justify-content:space-between;width:100%;height:36px;padding:0 10px;border-radius:9px;font-size:14px;text-align:left}
+.mnu>button:hover,.mnu>button:focus{background:var(--fill);outline:0}.mnu kbd{font-size:var(--f1);color:var(--mute)}
+.mc2{display:flex;flex-wrap:wrap;gap:6px;max-width:210px;padding:8px 10px;margin:4px 0;border-block:1px solid var(--line)}
+.mc2 button{width:24px;height:24px;border-radius:7px;background:var(--c)}.mc2 [aria-checked=true]{box-shadow:0 0 0 2px var(--raise),0 0 0 4px var(--ink)}.mc2 button:focus-visible{outline:2px solid var(--ink);outline-offset:4px}
+/* 주차, 첫 안내, 반복 */
+.mini.wks{grid-template-columns:22px repeat(7,1fr)}.mini .wn{color:var(--mute);font-size:var(--f0);opacity:.85}
+.wel{margin-top:18px;padding:8px;border-radius:14px;background:var(--fill)}.wel>div{display:flex;align-items:center;justify-content:space-between;padding-left:6px}.wel h2{font-size:14px;margin:0}.wel .row{width:100%}
+.li.empty{display:grid;justify-items:center;align-content:center;gap:14px;min-height:60%}
+.rpt{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;flex-basis:100%}.rpt .sm{margin:0}.rpt .w{align-items:center}.rpt .w>.in{width:58px;text-align:center}.rpt .chips{margin:0}.rpt .chips button{min-width:36px;justify-content:center;padding-inline:10px}
+#cal .ev,#cal .lr{scroll-margin:110px 0 30px}
+.ad.drop.range,.cell.drop.range{box-shadow:none;background:var(--fill2)}
+/* 검색 창에서는 결과를 가리지 않게 맨 아래에 붙인다 */
+dialog.find #snack:not([hidden]){position:static;width:auto;max-width:none;margin:6px 10px 10px}dialog.find #snack[hidden]{display:none}
+.li.empty .w{gap:8px}
+/* 편집 화면은 이름표 대신 그림으로 구분해 두 줄에 모은다 */
+.sheet .f{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:12px 0}.sheet .f .err{grid-column:auto}
+.sheet .f .pl{flex:1 1 180px;min-width:0}.sheet .f .pl .in{width:100%}
