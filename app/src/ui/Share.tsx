@@ -3,7 +3,7 @@ import { on } from '../lib/color';
 import type { Category, Friend, Level, SharedCalendar, Who } from '../lib/types';
 import { canSee, say, setSub, shareChange, subsOf, useApp } from '../state';
 import { Select } from './fields';
-import { Colors, Icon, Modal, Seg, Sure } from './parts';
+import { Colors, Fold, Icon, Modal, Seg, Sure } from './parts';
 
 const css = (v: Record<string, string>) => v as React.CSSProperties;
 const DEFAULT_PORT = 47810;
@@ -23,21 +23,22 @@ export function Subs() {
   const open = () => useApp.setState({ tab: 'share' });
   if (!sharing) return null;
   const asks = sharing.friends.filter((f) => f.state === 'check' && f.asked).length;
+  const subs = subsOf(sharing);
   const fresh = sharing.friends.flatMap((f) => f.calendars).filter((c) => c.fresh).length;
   return (
-    <>
-      <div className="sec"><h2>구독</h2><button className="ib" aria-label="구독 추가와 친구 관리" onClick={open}><Icon name="plus" size={18} /></button></div>
+    <Fold id="subs" name="구독" count={subs.length} action={<button className="ib" aria-label="구독 추가와 친구 관리" onClick={open}><Icon name="plus" size={18} /></button>} keep={<>
       {asks > 0 && <button className="row asks" onClick={open}><Icon name="people" size={18} />친구 요청 {asks}개</button>}
       {fresh > 0 && <button className="row asks" onClick={open}><Icon name="plus" size={18} />새로 공개된 캘린더 {fresh}개</button>}
-      {subsOf(sharing).map(({ friend: f, calendar: c, sub }) => (
+    </>}>
+      {subs.map(({ friend: f, calendar: c, sub }) => (
         <div className="row peer" key={`${f.id}/${c.id}`}>
           <label><input type="checkbox" className="ck" checked={sub.visible} style={css({ '--c': sub.color, '--on': on(sub.color) })} onChange={(e) => void setSub(f, c, { visible: e.target.checked })} />
-            <span>{c.name}<small>{f.name}</small></span></label>
+            <span title={`${c.name}, ${f.name}`}>{c.name} <small>{f.name}</small></span></label>
           {f.error && <span className="noc" role="img" aria-label={offline(f)} title={offline(f)}><Icon name="off" size={16} /></span>}
           <button className="ib" aria-label={`${f.name}의 ${c.name} 설정`} onClick={open}><Icon name="dots" size={18} /></button>
         </div>
       ))}
-    </>
+    </Fold>
   );
 }
 

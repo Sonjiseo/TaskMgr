@@ -132,3 +132,20 @@ export function Sure({ children, confirm, onSure, className = 'btn', label }: {
     </button>
   );
 }
+
+/** 왼쪽 목록의 접을 수 있는 묶음. 접은 상태는 다음에 켤 때도 남는다. `keep`은 접어도 보인다 */
+export function Fold({ id, name, count, action, keep, children }: { id: string; name: string; count: number; action: ReactNode; keep?: ReactNode; children: ReactNode }) {
+  const key = `fold:${id}`;
+  const [shut, setShut] = useState(() => localStorage.getItem(key) === 'true');
+  const flip = () => { localStorage.setItem(key, String(!shut)); setShut(!shut); };
+  return (
+    <section className={`fold${shut ? ' shut' : ''}`} aria-label={name}>
+      <div className="sec">
+        <h2><button aria-expanded={!shut} aria-controls={`fold-${id}`} onClick={flip}><Icon name="down" size={16} />{name}{shut && count > 0 && <small>{count}</small>}</button></h2>
+        {action}
+      </div>
+      {keep}
+      <div className="fbody" id={`fold-${id}`} inert={shut}><div>{children}</div></div>
+    </section>
+  );
+}

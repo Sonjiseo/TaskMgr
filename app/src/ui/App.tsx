@@ -15,7 +15,7 @@ import { cancelDrag, listen } from './drag';
 import { Editor } from './Editor';
 import { Menu } from './Menu';
 import { MonthGrid } from './fields';
-import { Icon, Modal, Seg, useLast } from './parts';
+import { Fold, Icon, Modal, Seg, useLast } from './parts';
 import { Note } from './Note';
 import { Palette } from './Palette';
 import { Popover } from './Popover';
@@ -102,16 +102,15 @@ function Side() {
     <aside id="side" aria-label="캘린더 목록">
       <button className="btn k" onClick={newEvent}><Icon name="plus" />새 일정</button>
       <Mini />
-      <div className="sec"><h2>내 캘린더</h2><button className="ib" aria-label="카테고리 추가" onClick={addCategory}><Icon name="plus" size={18} /></button></div>
-      {cats.map((c) => (
+      <Fold id="mine" name="내 캘린더" count={cats.length} action={<button className="ib" aria-label="카테고리 추가" onClick={addCategory}><Icon name="plus" size={18} /></button>}>{cats.map((c) => (
         <div className="row" key={c.id}>
-          <label><input type="checkbox" className="ck" checked={c.visible} style={{ '--c': c.color, '--on': on(c.color) } as React.CSSProperties} onChange={(e) => setCategory({ ...c, visible: e.target.checked })} />{c.name}</label>
+          <label><input type="checkbox" className="ck" checked={c.visible} style={{ '--c': c.color, '--on': on(c.color) } as React.CSSProperties} onChange={(e) => setCategory({ ...c, visible: e.target.checked })} /><span title={c.name}>{c.name}</span></label>
           <button className="ib" aria-label={`${c.name} 이름과 색 바꾸기`} onClick={() => useApp.setState({ tab: 'cat', picked: c.id })}><Icon name="dots" size={18} /></button>
         </div>
-      ))}
+      ))}</Fold>
       <Subs />
       <Welcome />
-      <button className="row lnk" style={{ marginTop: 18 }} onClick={openReport}><Icon name="sum" size={18} />주간보고</button>
+      <button className="row lnk" style={{ marginTop: 12 }} onClick={openReport}><Icon name="sum" size={18} />주간보고</button>
       <button className="row lnk" onClick={() => useApp.setState({ tab: 'bin' })}>
         <Icon name="bin" size={18} />삭제된 일정{trash > 0 && ` ${trash}개`}
       </button>

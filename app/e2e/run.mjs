@@ -981,6 +981,42 @@ test('구독: 연결되지 않으면 아이콘으로 알리고 설명은 툴팁�
   await shot('share-offline');
 }, { width: 1360, height: 900 });
 
+test('사이드바: 묶음을 접고, 많아도 스크롤이 생기지 않는다', async ({ page, open, peer, share, shot, until }) => {
+  const names = ['이몽룡', '개발팀 변학도 책임연구원', '월매'];
+  await share({ cmd: 'setup', on: true, port: 48998, name: '성춘향' });
+  for (const name of names) {
+    const you = await peer(name);
+    for (const c of ['base', 'meet']) await you.share({ cmd: 'open', category: c, who: 'all', level: 'title' });
+    const of = async (s, who) => (await s({ cmd: 'state' })).friends.find((x) => !who || x.name === who);
+    await share({ cmd: 'request', addr: you.addr });
+    await share({ cmd: 'confirm', id: (await of(share, name)).id });
+    await you.share({ cmd: 'confirm', id: (await of(you.share)).id });
+    await until(async () => { await share({ cmd: 'sync' }); assert.equal((await of(share, name)).calendars.length, 2); });
+    const f = await of(share, name);
+    for (const c of f.calendars) await share({ cmd: 'subscribe', friend: f.id, calendar: c.id, on: true });
+  }
+  await open();
+  await page.waitForFunction(() => document.querySelectorAll('.peer').length === 6, null, { timeout: 8000 });
+  await page.waitForTimeout(300);
+  const heights = await page.locator('#side .fbody .row').evaluateAll((l) => [...new Set(l.map((e) => e.offsetHeight))]);
+  assert.deepEqual(heights, [28]);
+  const over = () => page.locator('#side').evaluate((e) => e.scrollHeight - e.clientHeight);
+  assert.equal(await over(), 0);
+  await shot('side-full');
+  await page.click('.sec >> text="구독"');
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('.peer').first().isVisible(), false);
+  assert.match(await page.innerText('.fold.shut h2'), /^구독\s*6$/);
+  await shot('side-shut');
+  // 다시 켜도 접힌 채로 있다
+  await page.reload();
+  await page.waitForSelector('.fold.shut');
+  assert.equal(await page.locator('.fold.shut').count(), 1);
+  await page.click('.sec >> text="구독"');
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('.peer').first().isVisible(), true);
+}, { width: 1360, height: 860 });
+
 test('구독: 온 요청을 화면에서 확인하면 서로 이어진다', async ({ page, open, peer, share, port, shot, until }) => {
   const you = await peer('이몽룡');
   await share({ cmd: 'setup', on: true, port: port + 1000, name: '춘향' });
